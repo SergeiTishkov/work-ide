@@ -22,6 +22,10 @@ python tools/pipeline.py --linkedin -> LinkedIn, beside any other run (the
                                        without holding the base, then wait
                                        for the base, merge, and do the top
                                        run's steps on what it brought.
+python tools/pipeline.py --rescore  -> the whole base rescored under the current
+                                       criteria, nothing fetched, read or
+                                       checked; a "rebuild" selection
+                                       (task 0141).
 python tools/pipeline.py --rest     -> everything the top run left: the whole
                                        base rescored, links, descriptions,
                                        the AI check of what rose to the top;
@@ -979,6 +983,23 @@ def run_rest() -> dict:
             "collected": "nothing: the rest run fetches nothing"}
 
 
+def run_rescore() -> dict:
+    """The whole base rescored under the current criteria and profile, alone
+    (the owner, 2026-11-24, task 0141: a change to the scoring or to an
+    identity's settings shows at once, without waiting for a rest run).
+    Near-duplicates marked again, a "rebuild" selection; nothing fetched,
+    no link checked, no page read. What rose into the classes the AI reads
+    is queued for its first read by the save (queue_ai_read)."""
+    vacancies, companies, state = _load()
+    _rescore_stage(vacancies, score.load_criteria(), score.load_profile(), companies, "by hand")
+    with progress.stage("mark near-duplicates") as st:
+        st.note = f"{kb.mark_duplicates(vacancies)} marked"
+    selection_id = _save_and_select(vacancies, companies, state, "rebuild")
+    return {"new_vacancies": 0, "total_in_kb": len(vacancies), "selection_id": selection_id,
+            "waiting_for_ai": unscreened_count(vacancies),
+            "collected": "nothing: the rescore fetches nothing"}
+
+
 def run_ai(reread: bool = False, since: Optional[str] = None) -> dict:
     """The AI check alone (task 0078): the vacancies waiting for the read
     ("not processed with AI") and the stretches, then the top rescored with
@@ -1105,6 +1126,8 @@ def _run_mode(args, staged: Optional[dict]) -> dict:
         return run_top(check_contracts=not args.skip_contracts)
     if args.rest:
         return run_rest()
+    if args.rescore:
+        return run_rescore()
     return run_pipeline(check_contracts=not args.skip_contracts)
 
 
@@ -1131,6 +1154,8 @@ def main() -> None:
                       help="only the links of the shortlist checked again (see run_links)")
     mode.add_argument("--ai", action="store_true",
                       help="only the AI check of what waits for it (see run_ai)")
+    mode.add_argument("--rescore", action="store_true",
+                      help="only the whole base rescored under the current criteria (see run_rescore)")
     parser.add_argument("--staged", action="store_true",
                         help="with --linkedin: merge the fetch an earlier LinkedIn run kept and did "
                              "not merge, without fetching again (task 0135)")
@@ -1163,7 +1188,8 @@ def main() -> None:
     log_path = progress.open_log(common.DATA_DIR / "runs" / f"pipeline_{stamp}.log")
     started = time.monotonic()
     mode_name = ("top" if args.top else "rest" if args.rest else "linkedin" if args.linkedin
-                 else "links" if args.links else "ai" if args.ai else "full")
+                 else "links" if args.links else "ai" if args.ai else "rescore" if args.rescore
+                 else "full")
     # The queue task it runs under, on the first line: the worker follows the
     # logs of its own task only, and fails a task whose log stops short of
     # "pipeline finished" (tools/taskd.py, task 0088).
@@ -1172,7 +1198,7 @@ def main() -> None:
     progress.log(f"pipeline ({mode_name}) for '{common.ACTIVE_IDENTITY}' started{tag}; log: {log_path}")
     # Listed in the task queue like any other task (tools/taskq.py), whoever
     # started it; under the queue's worker it is that task already.
-    kind = mode_name if mode_name in ("rest", "linkedin", "links", "ai") else "pipeline"
+    kind = mode_name if mode_name in ("rest", "linkedin", "links", "ai", "rescore") else "pipeline"
     with taskq.Registered(kind, common.ACTIVE_IDENTITY, log_path=log_path,
                           args={"mode": mode_name} if kind == "pipeline" else None):
         try:

@@ -23,9 +23,10 @@ const ACTIVE = new Set(['queued', 'running']);
 const LOG_LIMIT = 3000;
 // The first read of a long log: its tail is what the panel shows, the whole
 // of it is what the step list needs (a collection logs a few MB at most).
-const STEP_KINDS = { collect: true, rest: false, linkedin: false, pipeline: false, links: false };
+const STEP_KINDS = { collect: true, rest: false, linkedin: false, pipeline: false, links: false, rescore: false };
 const PROGRESS_LINE = /^\[\d\d:\d\d:\d\d\] /;
-const KINDS = new Set(['collect', 'rest', 'linkedin', 'clean', 'cv', 'letter', 'cv_batch', 'reputation', 'links', 'ai']);
+const KINDS = new Set(['collect', 'rest', 'linkedin', 'clean', 'cv', 'letter', 'cv_batch', 'reputation', 'links', 'ai',
+  'rescore']);
 // What a schedule can start (tools/schedules.py WHAT), and the rest of its fields
 const SCHEDULE_WHAT = new Set(['collect', 'linkedin', 'rest', 'clean', 'cv_batch', 'links']);
 const SCHEDULE_MISSED = new Set(['catch_up', 'skip']);

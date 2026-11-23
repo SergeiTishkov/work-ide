@@ -72,6 +72,7 @@ const OUTLINES = {
   linkedin: ['fetch', 'wait_base', 'load', 'merge_linkedin', 'save', 'selection'],
   links: ['load', 'links', 'save', 'selection'],
   ai: ['load', 'ai_brief', 'ai_check', 'rescore_top', 'save', 'selection'],
+  rescore: ['load', 'rescore', 'duplicates', 'save', 'selection'],   // task 0141
 };
 
 function stageKey(name) {

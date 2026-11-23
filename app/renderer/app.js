@@ -3200,11 +3200,12 @@
     pending: '○',
   };
   // the tasks that run the pipeline: an identity's base changes when they end
-  const PIPELINE_KINDS = new Set(['collect', 'rest', 'linkedin', 'pipeline', 'clean', 'links', 'ai']);
+  const PIPELINE_KINDS = new Set(['collect', 'rest', 'linkedin', 'pipeline', 'clean', 'links', 'ai', 'rescore']);
   const TASK_KIND_KEYS = {
     collect: 'task.kind.collect', rest: 'task.kind.rest', linkedin: 'task.kind.linkedin', cv: 'task.kind.cv',
     letter: 'task.kind.letter', reputation: 'task.kind.reputation', batch: 'task.kind.batch',
     pipeline: 'task.kind.pipeline', clean: 'task.kind.clean', links: 'task.kind.links', ai: 'task.kind.ai',
+    rescore: 'task.kind.rescore',
   };
   // who added a task, when not this app (tools/taskq.py ORIGINS)
   const TASK_ORIGIN_KEYS = {

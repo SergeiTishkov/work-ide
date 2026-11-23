@@ -195,6 +195,7 @@
   'task.kind.clean': 'Clean-up',
   'task.kind.links': "Re-check the shortlist's links",
   'task.kind.ai': 'AI check of what waits for it',
+  'task.kind.rescore': 'Rescore the base',
   'task.kind.other': 'Task: {kind}',
   'task.state.skipped': 'Skipped',
   'task.state.interrupted': 'Interrupted',

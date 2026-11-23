@@ -85,6 +85,7 @@ KINDS: Dict[str, tuple] = {
     "reputation": ("reputation", ("ai",)),  # tools/reputation_lookup.py
     "links": ("collect", ()),               # pipeline.py --links: are the listed vacancies still open (tools/availability.py)
     "ai": ("collect", ("ai",)),             # pipeline.py --ai: what waits for the AI read (task 0078)
+    "rescore": ("collect", ()),             # pipeline.py --rescore: the base rescored alone (task 0141)
 }
 ACTIVE = ("queued", "running")
 ENDED = ("done", "failed", "stopped", "skipped", "interrupted")

@@ -253,6 +253,8 @@ def test_the_commands_of_each_kind():
     assert taskd.command(task("rest"), python=py).env == {}
     assert taskd.command(task("rest"), python=py).argv == [py, tools("pipeline.py"), "--identity", "ftf", "--rest"]
     assert taskd.command(task("ai"), python=py).argv == [py, tools("pipeline.py"), "--identity", "ftf", "--ai"]
+    assert taskd.command(task("rescore"), python=py).argv == [
+        py, tools("pipeline.py"), "--identity", "ftf", "--rescore"]   # task 0141
     assert taskd.command(task("ai", args={"reread": True}), python=py).argv[-2:] == ["--ai", "--reread"]
     assert taskd.command(task("links"), python=py).argv[-1] == "--links"
     assert taskd.command(task("links", args={"read": True}), python=py).argv[-2:] == ["--links", "--read"]

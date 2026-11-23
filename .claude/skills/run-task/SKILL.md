@@ -38,6 +38,7 @@ go on.
 | A CV/CL batch | `python tools/taskq.py add cv_batch --identity <p>` |
 | Employer reputation | `python tools/taskq.py add reputation --identity <p> --vacancy <id>` |
 | The shortlist's links again | `python tools/taskq.py add links --identity <p>` |
+| The base rescored alone, after a change to the scoring or the identity's settings | `python tools/taskq.py add rescore --identity <p>` (`pipeline.py --rescore`, task 0141; nothing fetched or read, what rises is queued for its AI read) |
 | On a timetable ("every day at 7") | `python tools/taskq.py schedule add <collect\|linkedin\|rest\|clean\|cv_batch\|links> --identities <p,p\|all> --cron "0 7 * * *" [--missed catch_up\|skip] [--args '<JSON>']`; `schedule list`, `schedule next "<cron>"` (show the person the next runs before adding), `schedule on\|off\|remove <id>`. Ask the person what a run missed while the computer was off does: caught up once, or skipped |
 
 `collect` queues a group: the top (the agent's `/top`), LinkedIn beside it,
