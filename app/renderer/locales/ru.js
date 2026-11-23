@@ -197,6 +197,7 @@
   'task.kind.pipeline': 'Запуск пайплайна',
   'task.kind.links': 'Перепроверка ссылок шортлиста',
   'task.kind.ai': 'Проверка AI того, что её ждёт',
+  'task.kind.rescore': 'Пересчёт оценок базы',
   'task.kind.clean': 'Очистка',
   'task.kind.other': 'Задача: {kind}',
   'task.state.skipped': 'Пропущено',

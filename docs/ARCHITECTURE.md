@@ -1334,6 +1334,18 @@ AI stage failed.
   again instead. An `ai` run that leaves vacancies waiting exits 1, so the
   task list shows it failed. Every later run reads them too.
 
+### The base rescored alone (2026-11-24)
+
+The owner, 2026-11-24 (task 0141): a change to the scoring or to an
+identity's settings is to show without waiting for a rest run. The queue's
+`rescore` task runs `pipeline.py --rescore` (`run_rescore`): the whole base
+rescored under the current criteria and profile, near-duplicates marked, a
+"rebuild" selection; no fetch, link check or page read. It holds the base
+like any run, so it waits for a running one (`--after <id>`); the save
+queues the AI read of what rose into the classes the AI reads. On SHARP's
+223,344 vacancies the rescore took about 25 minutes (the rest run's log,
+2026-11-24).
+
 ### The model names the languages, the person's languages decide (2026-10-25)
 
 The owner, 2026-10-25 (task 0084): a posting written in a language the

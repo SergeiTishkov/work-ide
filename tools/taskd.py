@@ -257,8 +257,9 @@ def command(task: dict, *, python: Optional[str] = None, claude: Optional[str] =
                         "--allowedTools", ",".join(ALLOWED_TOOLS)],
                        map_line=describe_event, follow_dir=common.identity_data_dir(prefix) / "runs",
                        env=AGENT_ENV)
-    if kind in ("rest", "linkedin", "pipeline", "ai"):
-        mode = {"rest": ["--rest"], "linkedin": ["--linkedin"], "ai": ["--ai"]}.get(kind)
+    if kind in ("rest", "linkedin", "pipeline", "ai", "rescore"):
+        mode = {"rest": ["--rest"], "linkedin": ["--linkedin"], "ai": ["--ai"],
+                "rescore": ["--rescore"]}.get(kind)
         if mode is None:
             mode = ["--top"] if args.get("mode") == "top" else []
             if args.get("skip_contracts"):   # the agent checked them just before (`/run`, step 3)
