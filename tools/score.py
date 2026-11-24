@@ -2136,6 +2136,7 @@ def _score_extra_signals(text: str, criteria: dict, title: str = ""):
             negative_points_per_keyword: 0 # optional
             floor: -10                     # optional
             title_patterns: []             # optional, regexes on the title only
+            unless_signals: []             # optional, names of signals that cancel this one
 
     Substring matching, like every keyword list in this file, with the same
     caveat: a short word is a trap (docs/TECH_MATCHING.md).
@@ -2144,6 +2145,12 @@ def _score_extra_signals(text: str, criteria: dict, title: str = ""):
     title alone, each one that matches counting as a keyword: a role name
     such as "AI engineer" is in most AI postings' text ("work with our AI
     engineers") and says what the job is only in the title.
+
+    `unless_signals` (task 0142) names other signals of the list: when one
+    of them scored, this one scores nothing (its hits are kept, with
+    `cancelled_by`). Two signals for one kind of role do not add up: SHARP's
+    +10 for "agentic" titles and its +20 forward deployed gave 30 to "AI
+    Engineer (GenAI, Agentic Infrastructure)".
     """
     title = " ".join((title or "").lower().split())
     total = 0
@@ -2165,7 +2172,16 @@ def _score_extra_signals(text: str, criteria: dict, title: str = ""):
             points = max(points, spec["floor"])
         detail[name] = {"points": points, "hits": positive, "negative_hits": negative,
                         "label": spec.get("label") or name}
-        total += points
+    for spec in criteria.get("extra_signals") or []:
+        name = (spec or {}).get("name")
+        if name not in detail or not detail[name]["points"]:
+            continue
+        by = [other for other in spec.get("unless_signals") or []
+              if other != name and (detail.get(other) or {}).get("points")]
+        if by:
+            detail[name]["points"] = 0
+            detail[name]["cancelled_by"] = by
+    total = sum(d["points"] for d in detail.values())
     return total, detail
 
 
