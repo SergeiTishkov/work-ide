@@ -308,6 +308,26 @@
     return node;
   }
 
+  // Makes `nodes` the children of `parent`, in order, without taking out a
+  // node that is already there: a node kept in the page keeps its layout,
+  // its scroll and its opened <details>. Children not in `nodes` go first,
+  // so the kept ones never move to make room.
+  function syncChildren(parent, nodes) {
+    const wanted = nodes.filter(Boolean);
+    const keep = new Set(wanted);
+    for (const child of [...parent.childNodes]) {
+      if (!keep.has(child)) child.remove();
+    }
+    let cursor = parent.firstChild;
+    for (const node of wanted) {
+      if (node === cursor) {
+        cursor = cursor.nextSibling;
+        continue;
+      }
+      parent.insertBefore(node, cursor);
+    }
+  }
+
   function escapeHtml(text) {
     return String(text).replace(/[&<>"']/g, (c) => (
       { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -447,7 +467,7 @@
     state.listedClasses = Array.isArray(listed) ? listed : null;
     state.ages = ages || {};
     state.roles = roles || {};
-    state.listing = listing;
+    state.listing = keepUnchanged(listing);
     state.counts = counts;
     state.classTotals = totals;
     state.sources = sources;
@@ -470,6 +490,32 @@
     info.pending = pending;
     render();
     await loadDocs(state.active, listing.map((item) => item.id));
+  }
+
+  // A row the reload brought back as it was keeps the object the list had,
+  // and with it its card (task 0143). Each row is written out once, when it
+  // first arrives; the answer is compared apart, as an answer changes it in
+  // place (showRecord).
+  const rowText = new WeakMap();
+
+  function textOf(row) {
+    let text = rowText.get(row);
+    if (text === undefined) {
+      const { feedback, ...rest } = row;
+      text = JSON.stringify(rest);
+      rowText.set(row, text);
+    }
+    return text;
+  }
+
+  function keepUnchanged(listing) {
+    if (!state.listing.length) return listing;
+    const before = new Map(state.listing.map((row) => [row.id, row]));
+    return listing.map((row) => {
+      const old = before.get(row.id);
+      if (!old || textOf(old) !== textOf(row)) return row;
+      return JSON.stringify(old.feedback) === JSON.stringify(row.feedback) ? old : row;
+    });
   }
 
   // The documents of the listed vacancies, for their buttons. Without an
@@ -581,11 +627,11 @@
       viewTimer = null;
       const mine = ++state.listLoading;
       render();
-      guarded(loadList).finally(() => {
+      guarded(loadList).finally(async () => {
         if (state.listLoading !== mine) return;   // a later change is loading
         state.listLoading = 0;
-        if (!viewTimer) delete document.body.dataset.listPending;
-        render();
+        await listDrawn();
+        if (!viewTimer && state.listLoading === 0) delete document.body.dataset.listPending;
       });
     }, VIEW_DEBOUNCE_MS);
   }
@@ -915,13 +961,40 @@
 
   // --- rendering -------------------------------------------------------------
 
+  // render() asks for a redraw on the next animation frame: the calls an
+  // action, a reload and its documents make in one go draw once (the owner,
+  // 2026-11-24, task 0143: with ~900 cards each redraw held the window for
+  // ~2 s, three of them per filter click). renderNow() draws at once.
+  let renderFrame = 0;
+  // resolved after the next redraw: body[data-list-pending] waits for it
+  let rendered = [];
+
   function render() {
-    document.title = t('app.title');
-    renderPickers();
-    renderIdentityTabs();
-    renderPanel();
-    renderTaskPanel();
-    watchScroll();
+    if (!renderFrame) renderFrame = requestAnimationFrame(renderNow);
+  }
+
+  function afterRender() {
+    return new Promise((resolve) => {
+      rendered.push(resolve);
+      render();
+    });
+  }
+
+  function renderNow() {
+    if (renderFrame) cancelAnimationFrame(renderFrame);
+    renderFrame = 0;
+    const waiting = rendered;
+    rendered = [];
+    try {
+      document.title = t('app.title');
+      renderPickers();
+      renderIdentityTabs();
+      renderPanel();
+      renderTaskPanel();
+      watchScroll();
+    } finally {
+      for (const resolve of waiting) resolve();
+    }
   }
 
   // --- the top bar's pickers: theme and language --------------------------------
@@ -1093,7 +1166,9 @@
     const focused = document.activeElement && document.activeElement.closest
       && document.activeElement.closest('.dropdown');
     const typing = textFilterCaret();
-    panel.replaceChildren(...parts);
+    // The list's own node stays where it is: everything around it is drawn
+    // anew, the cards are not touched unless they changed (task 0143).
+    syncChildren(panel, parts);
     if (typing) typing.restore(panel);
     // a check list stays open across the redraw its own click caused
     const open = state.openDropdown && panel.querySelector(`[data-dropdown="${state.openDropdown}"]`);
@@ -2552,6 +2627,21 @@
     return { sections, byClass };
   }
 
+  // The list stays in the page across redraws (the owner, 2026-11-24, task
+  // 0143): its node, a node per section and a node per card. A redraw puts
+  // back the cards that did not change and draws the others; new cards are
+  // drawn LIST_SLICE_MS per frame, top down, so a list of ~900 fills over a
+  // few seconds while the page takes clicks between the slices. Until a
+  // card is drawn its old one stands in, when there is one; the list ends at
+  // the first card with none, and the next slice goes on from there.
+  const LIST_SLICE_MS = 10;
+  const listNode = el('div', { class: 'list', testid: 'list' });
+  const sectionNodes = new Map();   // class -> its <section>
+  // vacancy id -> { item, deps, node }: the card drawn last for it
+  const cards = new Map();
+  let listFrame = 0;
+  let listDone = [];   // resolved once the list has every card
+
   function renderList() {
     if (state.listLoading) {
       return el('div', { class: 'loading', role: 'status', testid: 'list-loading' },
@@ -2559,15 +2649,132 @@
     }
     const { sections, byClass } = arranged();
     if (!sections.length) {
+      finishList();
       return el('p', { class: 'empty', testid: 'list-empty' }, t('list.empty'));
     }
-    return el('div', { class: 'list', testid: 'list' }, sections.map((cls) => el('section', {
-      class: 'class-section', testid: `section-${cls}`,
-    },
-    el('h2', {}, el('span', { class: 'section-title' }, className(cls)),
-      el('span', { class: 'count', testid: `section-count-${cls}` }, sectionCount(cls))),
-    byClass.get(cls).map((item) => (item.kind === 'row' ? renderRow(item.row) : renderStub(item.id, item.stub))),
-    renderMore(cls))));
+    fillList(sections, byClass);
+    return listNode;
+  }
+
+  function fillList(sections, byClass) {
+    if (listFrame) cancelAnimationFrame(listFrame);
+    listFrame = 0;
+    const deadline = performance.now() + LIST_SLICE_MS;
+    let drawn = 0;
+    let complete = true;
+    const seen = new Set();
+    const shown = [];
+    for (const cls of sections) {
+      const nodes = [];
+      let whole = true;
+      for (const entry of byClass.get(cls)) {
+        if (entry.kind === 'stub') {
+          nodes.push(renderStub(entry.id, entry.stub));
+          continue;
+        }
+        seen.add(entry.row.id);
+        const node = cardFor(entry.row, drawn === 0 || performance.now() < deadline);
+        if (node.drawn) drawn += 1;
+        if (!node.node) {
+          whole = false;
+          break;
+        }
+        if (node.stale) complete = false;
+        nodes.push(node.node);
+      }
+      let section = sectionNodes.get(cls);
+      if (!section) {
+        section = el('section', { class: 'class-section', testid: `section-${cls}` });
+        sectionNodes.set(cls, section);
+      }
+      syncChildren(section, [
+        el('h2', {}, el('span', { class: 'section-title' }, className(cls)),
+          el('span', { class: 'count', testid: `section-count-${cls}` }, sectionCount(cls))),
+        ...nodes,
+        // "Show more" and the scroll's trigger wait for the section's last card
+        whole && renderMore(cls),
+      ]);
+      shown.push(section);
+      if (!whole) {
+        complete = false;
+        break;
+      }
+    }
+    syncChildren(listNode, shown);
+    for (const cls of sectionNodes.keys()) if (!sections.includes(cls)) sectionNodes.delete(cls);
+    if (!complete) {
+      listFrame = requestAnimationFrame(() => {
+        listFrame = 0;
+        const again = arranged();
+        if (listNode.isConnected && !state.listLoading && again.sections.length) {
+          fillList(again.sections, again.byClass);
+          watchScroll();
+        } else {
+          finishList();
+        }
+      });
+      return;
+    }
+    // the cards of rows no longer listed go
+    for (const id of cards.keys()) if (!seen.has(id)) cards.delete(id);
+    finishList();
+  }
+
+  function finishList() {
+    if (listFrame) cancelAnimationFrame(listFrame);
+    listFrame = 0;
+    const waiting = listDone;
+    listDone = [];
+    for (const resolve of waiting) resolve();
+  }
+
+  // Resolved once the next redraw has drawn the list whole.
+  async function listDrawn() {
+    await afterRender();
+    if (!listFrame) return;
+    await new Promise((resolve) => listDone.push(resolve));
+  }
+
+  // { node, drawn, stale }: the card kept for the row when nothing it shows
+  // changed, else a new one when `mayDraw`, else the old one (stale) or none.
+  function cardFor(item, mayDraw) {
+    const kept = cards.get(item.id);
+    const deps = cardDeps(item);
+    if (kept && deps && kept.deps && kept.item === item && sameDeps(kept.deps, deps)) return { node: kept.node };
+    if (mayDraw || !deps) {
+      const node = renderRow(item);
+      cards.set(item.id, { item, deps, node, identity: state.active });
+      return { node, drawn: true };
+    }
+    if (kept && kept.identity === state.active) return { node: kept.node, stale: true };
+    return { node: null };
+  }
+
+  // What a card shows besides its row; null when it holds a form, which is
+  // drawn anew each time, as before (its focus and draft follow the state).
+  function cardDeps(item) {
+    const id = item.id;
+    if ((state.reasonFor && state.reasonFor.id === id) || (state.stepFor && state.stepFor.id === id)
+        || (state.editing && state.editing.id === id) || sameCard(state.cvFor, item)) return null;
+    const taskText = (kind) => {
+      const task = findTask(state.active, kind, id);
+      return task ? `${task.id}|${task.state}|${task.inBatch ? 1 : 0}` : '';
+    };
+    const view = viewOf(item);
+    const entries = [];
+    for (const key of state.openEntries) if (key.startsWith(`${id}:`)) entries.push(key);
+    return [
+      state.active, I18n.language(), item.feedback,
+      (state.sourceSites || {})[view.source] || '',
+      taskText('reputation'), taskText('cv'), taskText('letter'),
+      JSON.stringify(state.docs[`${state.active}/${id}`] || null),
+      state.cvResults.get(`${state.active}/${id}/cv`), state.cvResults.get(`${state.active}/${id}/letter`),
+      entries.join(' '),
+    ];
+  }
+
+  function sameDeps(a, b) {
+    return a.length === b.length && a.every((value, i) => value === b[i]);
   }
 
   // How much of a class is on screen, and how to see the rest (the owner,

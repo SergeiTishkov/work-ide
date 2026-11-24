@@ -2543,3 +2543,35 @@ test.describe('"Task scheduler…"', () => {
     await expect(page.getByTestId('schedule-form')).toBeVisible();
   });
 });
+
+// Task 0143 (the owner, 2026-11-24): with ~900 cards a filter click froze the
+// window, every redraw rebuilding every card. A card nothing changed for is
+// kept across redraws; a long list fills in slices, to its last card.
+test('a redraw keeps the cards nothing changed for, and draws anew the one that changed', async ({ page }) => {
+  await open(page);
+  await byId(page, 'a1').evaluate((node) => { node.dataset.probe = 'kept'; });
+  await byId(page, 'b1').evaluate((node) => { node.dataset.probe = 'kept'; });
+  await byId(page, 'a1').getByTestId('btn-rejected').click();   // opens the reason: a1 is drawn anew
+  await expect(byId(page, 'a1').getByTestId('reason-form')).toBeVisible();
+  await expect(byId(page, 'a1')).not.toHaveAttribute('data-probe', 'kept');
+  await expect(byId(page, 'b1')).toHaveAttribute('data-probe', 'kept');
+  await byId(page, 'a1').getByTestId('reason-cancel').click();
+  await expect(byId(page, 'a1').getByTestId('reason-form')).toHaveCount(0);
+  await expect(byId(page, 'b1')).toHaveAttribute('data-probe', 'kept');
+});
+
+test('a long list fills to its last card, and the drop-downs answer while it does', async ({ page }) => {
+  const fixture = standardFixture();
+  fixture.rows.sharp.full = Array.from({ length: 400 }, (_, i) => row(`d${i}`, { status: 'rejected', score: 90 - (i % 50) }));
+  await open(page, fixture);
+  await check(page, 'filter', ['rejected']);
+  await expect(page.getByTestId('list').locator('article')).toHaveCount(400);
+  await expect(byId(page, 'd399')).toBeVisible();
+  // a click in a drop-down while the list fills changes its box at once
+  await page.getByTestId('fresh-filter').click();
+  await page.getByTestId('fresh-option-fresh').click();
+  await expect(page.getByTestId('fresh-option-fresh')).toHaveAttribute('data-state', 'off');
+  await page.keyboard.press('Escape');
+  await settled(page);
+  await expect(page.getByTestId('list').locator('article')).toHaveCount(0);
+});
