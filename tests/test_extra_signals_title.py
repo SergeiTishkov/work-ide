@@ -44,6 +44,24 @@ def test_hits_name_the_title_pattern():
     assert _points("Senior AI Engineer")[1] == [r"title: \bai engineer\b"]
 
 
+def test_a_signal_is_cancelled_by_the_one_it_names():
+    """Task 0142: "AI Engineer (GenAI, Agentic Infrastructure)" got +20 and +10
+    for one kind of role; the +10 names the +20 in unless_signals."""
+    agentic = {"name": "agentic_development", "points_per_keyword": 10, "cap": 10, "keywords": [],
+               "title_patterns": [r"\bagentic\b"], "unless_signals": ["fde_like"]}
+    criteria = {"extra_signals": [SIGNAL, agentic]}
+    total, detail = score._score_extra_signals("", criteria, "AI Engineer (GenAI, Agentic Infrastructure)")
+    assert total == 20 and detail["fde_like"]["points"] == 20
+    assert detail["agentic_development"]["points"] == 0
+    assert detail["agentic_development"]["cancelled_by"] == ["fde_like"]
+    assert detail["agentic_development"]["hits"] == [r"title: \bagentic\b"]
+    total, detail = score._score_extra_signals("", criteria, "Senior Agentic Software Engineer")
+    assert total == 10 and "cancelled_by" not in detail["agentic_development"]
+    # a signal naming itself, or one not in the list, cancels nothing
+    agentic["unless_signals"] = ["agentic_development", "nope"]
+    assert score._score_extra_signals("", criteria, "AI Engineer, Agentic")[0] == 30
+
+
 def test_score_vacancy_passes_the_title():
     criteria = copy.deepcopy(CRITERIA)
     criteria["extra_signals"] = [SIGNAL]
