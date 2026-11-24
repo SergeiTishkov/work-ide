@@ -120,7 +120,9 @@ def _to_common_schema(item: dict) -> Optional[dict]:
         "remote": item.get("work_arrangement") == "remote",
         "tags": tags,
         # The list response carries no description. The working pattern is the
-        # main thing wanted here, and it arrives as a structured field.
+        # main thing wanted here, and it arrives as a structured field. The
+        # vacancy page has the text (enrich_descriptions._4dayweek_facts,
+        # task 0144).
         "description_text": "",
         "posted_at": item.get("posted"),
         "salary_raw": _format_salary(item),

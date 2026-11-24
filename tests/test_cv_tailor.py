@@ -925,3 +925,37 @@ def test_the_summary_budget_comes_from_the_profile_and_goes_to_the_model(tmp_pat
     assert cv_tailor.cv_settings({"cv": {**base["cv"], "summary_chars": 500}}, tmp_path)["summary_chars"] == 500
     message = cv_tailor.build_message("CV", {"title": "Dev"}, summary_chars=500)
     assert "The Summary is 500 characters at most" in message
+
+
+def test_a_vacancy_with_no_description_has_its_page_read_before_it_is_refused(tmp_path, monkeypatch):
+    """Task 0144: three refused on 2026-11-24 had pages that served the text."""
+    import enrich_descriptions
+
+    page = {"title": "Dev", "description_text": "C# and SQL Server. " * 10,
+            "description_fetch": {"attempted_at": "2026-11-24T12:00:00+00:00", "chars": 190}}
+    monkeypatch.setattr(enrich_descriptions, "read_now", lambda vacancy_id: page)
+    read = cv_tailor.read_if_undescribed({"title": "Dev", "description_text": ""}, "v1")
+    assert cv_tailor.gone_reason(read) is None
+    described = {"title": "Dev", "description_text": "C# and SQL Server. " * 10}
+    monkeypatch.setattr(enrich_descriptions, "read_now", lambda vacancy_id: pytest.fail("read again"))
+    assert cv_tailor.read_if_undescribed(described, "v1") is described
+
+
+def test_a_page_that_did_not_answer_is_try_again_later_and_stays_out_of_the_log(tmp_path, monkeypatch):
+    """A 429 says nothing about the vacancy; an error in the log would stop the
+    document batch from trying it again (cv_auto)."""
+    import enrich_descriptions
+
+    monkeypatch.setattr(enrich_descriptions, "read_now", lambda vacancy_id: {
+        "title": "Dev", "description_text": "",
+        "description_fetch": {"attempted_at": "2026-11-24T12:00:00+00:00", "chars": 0, "failed": "HTTP 429"}})
+    vacancy = cv_tailor.read_if_undescribed({"title": "Dev", "description_text": ""}, "v1")
+    doc = __import__("documents").Document(tmp_path / "sharp" / "v1", "cv", "CV Alex")
+    with pytest.raises(cv_tailor.TailorError, match=r"did not answer now \(HTTP 429\): try again later"):
+        cv_tailor.refuse_gone(vacancy, doc)
+    assert not doc.log_path.exists()
+    # a page that answered with nothing is still a vacancy gone, into the log
+    answered = {**vacancy, "description_fetch": {"chars": 0}}
+    with pytest.raises(cv_tailor.TailorError, match="Vacancy not found, possibly outdated"):
+        cv_tailor.refuse_gone(answered, doc)
+    assert doc.log_path.exists()

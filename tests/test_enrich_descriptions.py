@@ -265,7 +265,8 @@ def test_the_json_ld_reader_never_raises(monkeypatch):
     facts = enrich_descriptions._json_ld_facts("https://x/1", 10)
 
     assert facts == {"description": "", "workplace_type": None,
-                     "salary_raw": None, "closed": False, "employment_types": []}
+                     "salary_raw": None, "closed": False, "employment_types": [],
+                     "failed": "no answer (RuntimeError)"}
 
 
 # --- the second queue: refused only because nobody read the stack ------------
@@ -284,7 +285,7 @@ def test_vacancies_waiting_for_their_stack_are_queued_newest_first():
         "new": _unread("2026-09-30T00:00:02"),
         "mid": _unread("2026-09-15T00:00:03"),
         "read": _unread("2026-09-30T00:00:04", description_text="has text"),
-        "unreadable": _unread("2026-09-30T00:00:05", source="4dayweek"),
+        "unreadable": _unread("2026-09-30T00:00:05", source="jobs_ch"),
         "not_wanted": _vacancy(0, "rejected", source="devitjobs"),
     }
     assert enrich_descriptions.wanted_worklist(vacancies) == ["new", "mid", "old"]
@@ -380,3 +381,110 @@ def test_the_budgets_cover_a_full_linkedin_walk():
     most of five thousand new vacancies scored without their text."""
     assert enrich_descriptions.DEFAULT_LIMIT >= 300
     assert enrich_descriptions.WANTED_LIMIT >= 1000
+
+
+# --- task 0144: a failed request, 4dayweek, one vacancy read now ---------------
+
+def test_a_request_that_failed_is_tried_again_after_a_day_not_a_month(monkeypatch):
+    """2026-11-24: two LinkedIn pages read while LinkedIn answered 429 kept no
+    text and were held back for 30 days; read at midday one gave 11 563
+    characters."""
+    import fetch_linkedin
+
+    monkeypatch.setattr(fetch_linkedin, "fetch_page_facts",
+                        lambda url, timeout: {**_facts(""), "failed": "HTTP 429"})
+    vacancies = {"a": _vacancy(60, "hot_lead")}
+    enrich_descriptions.enrich(vacancies)
+    assert vacancies["a"]["description_fetch"]["failed"] == "HTTP 429"
+    assert enrich_descriptions.worklist(vacancies) == []   # not twice in one day
+    vacancies["a"]["description_fetch"]["attempted_at"] = "2026-01-01T00:00:00+00:00"
+    assert enrich_descriptions.worklist(vacancies) == ["a"]
+
+
+def test_a_reader_that_raises_counts_as_a_failed_request(monkeypatch):
+    import fetch_linkedin
+
+    def boom(url, timeout):
+        raise RuntimeError("network")
+
+    monkeypatch.setattr(fetch_linkedin, "fetch_page_facts", boom)
+    vacancies = {"a": _vacancy(60, "hot_lead")}
+    enrich_descriptions.enrich(vacancies)
+    assert vacancies["a"]["description_fetch"]["failed"].startswith("no answer")
+
+
+def test_the_linkedin_reader_names_the_http_error(monkeypatch):
+    import requests
+
+    import fetch_linkedin
+
+    class Limited:
+        status_code = 429
+        text = ""
+
+        def raise_for_status(self):
+            raise requests.HTTPError("429", response=self)
+
+    monkeypatch.setattr(requests, "get", lambda *a, **k: Limited())
+    facts = fetch_linkedin.fetch_page_facts("https://www.linkedin.com/jobs/view/1", 10)
+    assert facts["failed"] == "HTTP 429" and facts["description"] == ""
+
+
+FOUR_DAY_PAGE = """<html><body><nav>Jobs Companies Pro Sign in</nav>
+<section aria-labelledby="job-role-heading"><h2 id="job-role-heading">About the role</h2>
+<div class="mt-4"><article class="prose prose-slate"><p>Join Infiterra.</p>
+<ul><li><p>Develop .NET web applications (.NET Framework 4.8 and .NET 10).</p></li>
+<li><p>SQL Server &amp; clean code.</p></li></ul></article></div></section>
+<section aria-labelledby="company-heading"><article class="prose">About the company</article></section>
+</body></html>"""
+
+
+def test_a_4dayweek_page_gives_the_about_the_role_text_alone():
+    """2026-11-24: the board's old /remote-job/ links answer 308 to /job/,
+    which serves the whole text with no "Pro" wall and no JobPosting markup."""
+    text = enrich_descriptions.page_facts_4dayweek(FOUR_DAY_PAGE)["description"]
+    assert text.startswith("Join Infiterra.")
+    assert ".NET Framework 4.8" in text and "SQL Server & clean code." in text
+    assert "About the company" not in text and "Sign in" not in text
+    assert enrich_descriptions.page_facts_4dayweek("<html>a shell</html>")["description"] == ""
+
+
+def test_4dayweek_vacancies_are_read_with_their_own_reader(monkeypatch):
+    monkeypatch.setattr(enrich_descriptions, "_4dayweek_facts",
+                        lambda url, timeout: _facts("C# and SQL Server."))
+    vacancies = {"a": _vacancy(60, "long_shot", source="4dayweek")}
+    assert enrich_descriptions.enrich(vacancies)["fetched"] == 1
+    assert vacancies["a"]["description_text"] == "C# and SQL Server."
+
+
+def test_read_now_writes_the_page_into_the_base_and_keeps_the_rest(isolated_data_dir, monkeypatch):
+    import db
+    import fetch_linkedin
+    import kb
+
+    kb.save_vacancies({"v1": {"id": "v1", "source": "linkedin", "url": "https://x/v1", "title": "Dev",
+                              "description_text": "", "note": "kept",
+                              "computed": {"score": 19, "classification": "long_shot"}}})
+    monkeypatch.setattr(fetch_linkedin, "fetch_page_facts",
+                        lambda url, timeout: _facts("C# and SQL Server. " * 10, workplace_type="remote"))
+    record = enrich_descriptions.read_now("v1")
+    assert record["description_text"].startswith("C# and SQL Server.")
+    stored = db.load_vacancy("v1")
+    assert stored["description_text"].startswith("C# and SQL Server.")
+    assert stored["workplace_type"] == "remote" and stored["note"] == "kept"
+    assert stored["computed"]["score"] == 19
+    assert enrich_descriptions.read_now("nope") is None
+
+
+def test_a_page_that_answers_404_is_a_dead_link_not_a_failed_request(monkeypatch):
+    """2026-11-24: the Oovity page answered 404; LinkedIn's guest API said
+    "No longer accepting applications". 404 and 410 are dead (CLAUDE.md §5)."""
+    import fetch_linkedin
+
+    monkeypatch.setattr(fetch_linkedin, "fetch_page_facts",
+                        lambda url, timeout: {**_facts(""), "failed": "HTTP 404"})
+    vacancies = {"a": _vacancy(60, "hot_lead")}
+    enrich_descriptions.enrich(vacancies)
+    assert "failed" not in vacancies["a"]["description_fetch"]
+    assert vacancies["a"]["link_check"]["status"] == "dead"
+    assert vacancies["a"]["link_check"]["reason"] == "the page answers HTTP 404"

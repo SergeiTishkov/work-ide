@@ -293,7 +293,8 @@ def main(argv=None) -> int:
         if args.model:
             settings["model"] = args.model
         content = json.loads(Path(args.content).read_text(encoding="utf-8")) if args.content else None
-        vacancy = cv_tailor.load_vacancy(common.DB_PATH, args.vacancy)
+        vacancy = cv_tailor.read_if_undescribed(
+            cv_tailor.load_vacancy(common.DB_PATH, args.vacancy), args.vacancy)
         out_dir = documents.vacancy_dir(prefix, args.vacancy,
                                         Path(args.documents_dir) if args.documents_dir else None)
         cv_tailor.refuse_gone(vacancy, documents.Document(out_dir, "letter",

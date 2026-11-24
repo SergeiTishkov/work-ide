@@ -39,6 +39,8 @@ company_intel: the cache keeps the request count down.
 from __future__ import annotations
 
 import html as _html
+import json
+import re
 import sys
 import time
 from datetime import datetime, timezone
@@ -97,13 +99,26 @@ WANTED_LIMIT = 1000
 # changed or been reposted.
 RETRY_AFTER_DAYS = 30
 
+# Days before a request that FAILED is made again: an HTTP error or no
+# answer says nothing about the page. Measured 2026-11-24 (task 0144): two
+# LinkedIn pages read at 01:39 gave nothing while LinkedIn answered 429 to the
+# requests around them; read at midday, one gave 11 563 characters. Kept as
+# "tried" for 30 days, they reached the CV with no description.
+RETRY_FAILED_AFTER_DAYS = 1
+
+# The answers that mean the page is gone, not that the request failed.
+DEAD_ANSWERS = ("HTTP 404", "HTTP 410")
+
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
 def _attempted_recently(record: dict, days: int = RETRY_AFTER_DAYS) -> bool:
-    stamp = (record.get("description_fetch") or {}).get("attempted_at")
+    attempt = record.get("description_fetch") or {}
+    stamp = attempt.get("attempted_at")
+    if attempt.get("failed"):
+        days = min(days, RETRY_FAILED_AFTER_DAYS)
     if not stamp:
         return False
     try:
@@ -135,7 +150,11 @@ def _attempted_recently(record: dict, days: int = RETRY_AFTER_DAYS) -> bool:
 #                 API its own front end calls has the full text (_devitjobs_facts)
 #   4dayweek      the description is behind a paid "Pro" wall
 #   jobs_ch       detail links of the search API answer 404
-READABLE_SOURCES = ("linkedin", "reed", "remoterocketship", "devitjobs")
+# Measured 2026-11-24 (task 0144):
+#   4dayweek      the site changed: /remote-job/<slug> answers 308 to
+#                 /job/<slug>, which serves the whole text to an anonymous GET
+#                 under "About the role"; no JobPosting markup (_4dayweek_facts)
+READABLE_SOURCES = ("linkedin", "reed", "remoterocketship", "devitjobs", "4dayweek")
 
 _DEVITJOBS_URL = r"https://(devitjobs\.(?:com|uk))/jobs/([0-9a-f]{24})$"
 
@@ -165,7 +184,8 @@ def _json_ld_facts(url: str, timeout: int) -> dict:
         resp = requests.get(url, headers={"User-Agent": common.USER_AGENT},
                             timeout=timeout)
         resp.raise_for_status()
-    except Exception:  # noqa: BLE001
+    except Exception as error:  # noqa: BLE001
+        facts["failed"] = fetch_linkedin.request_failure(error)
         return facts
 
     body = resp.text
@@ -250,10 +270,42 @@ def _devitjobs_facts(url: str, timeout: int) -> dict:
     return facts
 
 
+# The "About the role" block of a 4dayweek page: its <section> holds the
+# heading and an <article class="prose ..."> with the text.
+_4DAYWEEK_ROLE_RE = re.compile(
+    r'<section[^>]*aria-labelledby="job-role-heading"[^>]*>.*?<article[^>]*>(.*?)</article>',
+    re.S)
+
+
+def _4dayweek_facts(url: str, timeout: int) -> dict:
+    """The description of a 4dayweek vacancy, from its page (task 0144).
+    The page states no workplace or engagement in markup: the card's own
+    fields already carry them."""
+    import requests
+
+    facts = {"description": "", "workplace_type": None,
+             "salary_raw": None, "closed": False, "employment_types": []}
+    try:
+        resp = requests.get(url, headers={"User-Agent": common.USER_AGENT}, timeout=timeout)
+        resp.raise_for_status()
+    except Exception as error:  # noqa: BLE001
+        facts["failed"] = fetch_linkedin.request_failure(error)
+        return facts
+    return {**facts, **page_facts_4dayweek(resp.text)}
+
+
+def page_facts_4dayweek(body: str) -> dict:
+    """What a 4dayweek page's HTML states, with no request."""
+    match = _4DAYWEEK_ROLE_RE.search(body or "")
+    return {"description": common.strip_html(match.group(1)) if match else ""}
+
+
 def _reader_for(source: str):
     """The right page reader for a source, or None if there is none."""
     if source == "devitjobs":
         return _devitjobs_facts
+    if source == "4dayweek":
+        return _4dayweek_facts
     if source == "linkedin":
         return fetch_linkedin.fetch_page_facts
     if source in READABLE_SOURCES:
@@ -355,8 +407,9 @@ def read_one(record: dict, stats: dict) -> None:
         if reader is not None:
             facts = reader(record.get("read_url") or record["url"],
                            common.DEFAULT_TIMEOUT)
-    except Exception:  # noqa: BLE001 — one page must not stop the rest
+    except Exception as error:  # noqa: BLE001 — one page must not stop the rest
         stats["errors"] += 1
+        facts = {**facts, "failed": fetch_linkedin.request_failure(error)}
     if reader is not None and READ_PAUSE_SECONDS.get(record.get("source")):
         time.sleep(READ_PAUSE_SECONDS[record["source"]])
     apply_facts(record, facts, stats)
@@ -371,6 +424,13 @@ def apply_facts(record: dict, facts: dict, stats: dict) -> None:
         "attempted_at": _now(),
         "chars": len(text),
     }
+    # A 404 or 410 is the page's answer, not a failure: the link is dead
+    # (CLAUDE.md §5). Measured 2026-11-24 (task 0144): a LinkedIn page that
+    # answered 404 had "No longer accepting applications" in its guest API.
+    dead = facts.get("failed") in DEAD_ANSWERS
+    # any other failure is tried again after RETRY_FAILED_AFTER_DAYS
+    if facts.get("failed") and not dead:
+        record["description_fetch"]["failed"] = facts["failed"]
     if text.strip():
         record["description_text"] = text
         stats["fetched"] += 1
@@ -402,10 +462,10 @@ def apply_facts(record: dict, facts: dict, stats: dict) -> None:
     # the same treatment as a 404, and for the same reason: there is
     # nothing on the other end of the link. Found by the owner 2026-08-11,
     # leading the shortlist at 65.
-    if facts.get("closed"):
+    if facts.get("closed") or dead:
         record["link_check"] = {
             "status": "dead",
-            "reason": "no longer accepting applications",
+            "reason": f"the page answers {facts['failed']}" if dead else "no longer accepting applications",
             "checked_at": _now(),
         }
         stats["closed"] += 1
@@ -429,6 +489,37 @@ def read(records: list) -> dict:
         tick()
         read_one(record, stats)
     return stats
+
+
+# What a page read can change on a vacancy (apply_facts).
+PAGE_FIELDS = ("description_text", "description_fetch", "workplace_type",
+               "employment_types", "salary_raw", "link_check")
+
+
+def read_now(vacancy_id: str) -> Optional[dict]:
+    """Reads one vacancy's page now and writes what it states into the base
+    (task 0144: a CV asked for a vacancy with no description reads its page
+    before refusing it). Returns the record as read, None when the base has
+    no such vacancy. Never raises on the page; a source with no reader is
+    left as it is."""
+    import db
+
+    record = db.load_vacancy(vacancy_id)
+    if not record or not record.get("url") or _reader_for(record.get("source")) is None:
+        return record
+    before = {field: record.get(field) for field in PAGE_FIELDS}
+    read_one(record, new_stats())
+    changed = {field: record[field] for field in PAGE_FIELDS
+               if field in record and record[field] != before[field]}
+    if changed:
+        # into the row as it is now: a run beside this one keeps what it wrote
+        with db.session() as conn:
+            row = conn.execute("SELECT data FROM vacancies WHERE id = ?", (vacancy_id,)).fetchone()
+            if row:
+                data = json.loads(row[0])
+                data.update(changed)
+                conn.execute("UPDATE vacancies SET data = ? WHERE id = ?", (db.dumps(data), vacancy_id))
+    return record
 
 
 def coverage(vacancies: dict, classes=HEAD_CLASSES) -> dict:

@@ -214,22 +214,54 @@ MIN_DESCRIPTION = 100
 GONE = "Vacancy not found, possibly outdated"
 
 
+NO_DESCRIPTION = "it has no description"
+
+
 def gone_reason(vacancy: dict) -> Optional[str]:
     if (vacancy.get("link_check") or {}).get("status") == "dead":
         return "the link is dead"
     if len((vacancy.get("description_text") or "").strip()) < MIN_DESCRIPTION:
-        return "it has no description"
+        return NO_DESCRIPTION
     return None
+
+
+def read_if_undescribed(vacancy: dict, vacancy_id: str) -> dict:
+    """The vacancy with its page read now, when it has no description (task
+    0144): of three refused so on 2026-11-24, two had pages that served the
+    text at once (LinkedIn had answered 429 to the night's read) and one
+    came from a board no step read yet (4dayweek). What the page states is
+    written into the base too (enrich_descriptions.read_now)."""
+    if gone_reason(vacancy) != NO_DESCRIPTION:
+        return vacancy
+    import enrich_descriptions
+
+    try:
+        record = enrich_descriptions.read_now(vacancy_id)
+    except Exception as error:  # noqa: BLE001 — the refusal below still says why
+        return {**vacancy, "description_fetch": {"failed": f"{type(error).__name__}: {error}"}}
+    if not record:
+        return vacancy
+    return {**vacancy, **{field: record[field] for field in enrich_descriptions.PAGE_FIELDS
+                          if field in record}}
 
 
 def refuse_gone(vacancy: dict, document) -> None:
     """Raises TailorError, after writing it into the document's log, when
-    the vacancy is gone."""
+    the vacancy is gone. A vacancy with no description whose page did not
+    answer just now is not called gone: the page may well have it."""
     reason = gone_reason(vacancy)
-    if reason:
-        text = f"{GONE}: {reason}."
-        document.record_error(text)
-        raise TailorError(text)
+    if not reason:
+        return
+    failed = (vacancy.get("description_fetch") or {}).get("failed")
+    if reason == NO_DESCRIPTION and failed:
+        # Not written into the log: an error there stops the document batch
+        # from trying the document again (cv_auto), and this one may work
+        # in an hour.
+        raise TailorError(f"The vacancy has no description, and its page did not answer now "
+                          f"({failed}): try again later.")
+    text = f"{GONE}: {reason}."
+    document.record_error(text)
+    raise TailorError(text)
 
 
 # --- inputs -----------------------------------------------------------------
@@ -1062,7 +1094,7 @@ def main(argv=None) -> int:
             settings["model"] = args.model
         content = json.loads(Path(args.content).read_text(encoding="utf-8")) if args.content else None
         review = json.loads(Path(args.review).read_text(encoding="utf-8")) if args.review else None
-        vacancy = load_vacancy(common.DB_PATH, args.vacancy)
+        vacancy = read_if_undescribed(load_vacancy(common.DB_PATH, args.vacancy), args.vacancy)
         out_dir = documents.vacancy_dir(prefix, args.vacancy,
                                         Path(args.documents_dir) if args.documents_dir else None)
         refuse_gone(vacancy, documents.Document(out_dir, "cv", settings["output_stem"]))

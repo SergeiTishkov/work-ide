@@ -311,6 +311,14 @@ def _salary_from_ld(node: dict) -> Optional[str]:
                     (base.get("currency"), amount, value.get("unitText")) if part)
 
 
+def request_failure(error: Exception) -> str:
+    """A request that failed, in a few words: "HTTP 429", "no answer"."""
+    response = getattr(error, "response", None)
+    if response is not None and getattr(response, "status_code", None):
+        return f"HTTP {response.status_code}"
+    return f"no answer ({type(error).__name__})"
+
+
 def fetch_page_facts(url: str, timeout: int) -> dict:
     """Everything the vacancy page states, in ONE request.
 
@@ -336,8 +344,10 @@ def fetch_page_facts(url: str, timeout: int) -> dict:
     try:
         resp = requests.get(url, headers={"User-Agent": common.USER_AGENT}, timeout=timeout)
         resp.raise_for_status()
-    except Exception:  # noqa: BLE001
-        return page_facts("")
+    except Exception as error:  # noqa: BLE001
+        # `failed`: the page did not answer (a 429 at night, task 0144), as
+        # against a page that answered with no description
+        return {**page_facts(""), "failed": request_failure(error)}
 
     facts = page_facts(resp.text)
     if not facts["employment_types"]:
