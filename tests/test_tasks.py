@@ -16,6 +16,11 @@ NAME = re.compile(r"^(\d{4})-[a-z0-9]+(?:-[a-z0-9]+)*\.md$")
 MARK = re.compile(r"^(?:- |### )(TO DO|DONE) - \S")
 # a line that means to be a mark but is spelled another way
 MARK_LIKE = re.compile(r"^(?:- |### )(?:to[ -]?do|done)\b", re.IGNORECASE)
+# comments (task 0145): a section after the items, a dated heading per comment,
+# 72 underscores before the section and between comments
+COMMENTS = "## Comments"
+SEPARATOR = "_" * 72
+COMMENT_HEADING = re.compile(r"^### Comment \d{4}-\d{2}-\d{2}(?:, \S.*)?$")
 
 
 def _tickets():
@@ -27,6 +32,43 @@ def _tickets():
 
 def _lines(path):
     return path.read_text(encoding="utf-8").splitlines()
+
+
+def _own(lines):
+    """The task's own text: what stands before its comments."""
+    return lines[:lines.index(COMMENTS)] if COMMENTS in lines else lines
+
+
+def comment_problems(lines):
+    """What is wrong with a task's comments section; [] for none or a right one."""
+    if COMMENTS not in lines:
+        return []
+    start = lines.index(COMMENTS)
+    problems = []
+    if lines.count(COMMENTS) > 1:
+        problems.append("one '## Comments' section")
+    if not any(MARK.match(line) for line in lines[:start]):
+        problems.append("the comments come after the items")
+    before = [line for line in lines[:start] if line.strip()]
+    if not before or before[-1] != SEPARATOR:
+        problems.append("a line of 72 underscores before '## Comments'")
+    body = lines[start + 1:]
+    if any(line.startswith("## ") for line in body):
+        problems.append("'## Comments' is the last section")
+    headings = [i for i, line in enumerate(body) if line.startswith("### ")]
+    if not headings:
+        problems.append("at least one comment under '## Comments'")
+    for n, i in enumerate(headings):
+        if not COMMENT_HEADING.match(body[i]):
+            problems.append(f"'{body[i]}': a comment opens with '### Comment YYYY-MM-DD'")
+        if n:
+            between = [line for line in body[headings[n - 1] + 1:i] if line.strip()]
+            if not between or between[-1] != SEPARATOR:
+                problems.append(f"'{body[i]}': a line of 72 underscores before it")
+        else:
+            if [line for line in body[:i] if line.strip()]:
+                problems.append("nothing between '## Comments' and the first comment")
+    return problems
 
 
 def test_no_folder_but_the_five_stages():
@@ -78,7 +120,7 @@ def test_a_scope_is_one_or_more_from_the_list():
 def test_marks_are_spelled_one_way_and_agree_with_the_stage():
     for stage, path in _tickets():
         marks = []
-        for number, line in enumerate(_lines(path), 1):
+        for number, line in enumerate(_own(_lines(path)), 1):
             if MARK_LIKE.match(line):
                 match = MARK.match(line)
                 assert match, f"{stage}/{path.name}:{number}: write '- TO DO - <what>' or '- DONE - <what>'"
@@ -90,6 +132,51 @@ def test_marks_are_spelled_one_way_and_agree_with_the_stage():
             assert "TO DO" not in marks, f"{path.name}: a TO DO left in a DONE task"
         else:
             assert "TO DO" in marks, f"{stage}/{path.name}: nothing left to do, so it belongs in 3-done"
+
+
+def test_comments_sit_in_their_own_section_after_the_items():
+    for stage, path in _tickets():
+        assert comment_problems(_lines(path)) == [], f"{stage}/{path.name}"
+
+
+_TASK = ["# 0001 A task", "", "Source: x", "", "## Business", "Text.", "", "## Items", "- TO DO - Something"]
+
+
+def _with(*comments):
+    lines = _TASK + ["", SEPARATOR, "", COMMENTS, ""]
+    for n, comment in enumerate(comments):
+        if n:
+            lines += ["", SEPARATOR, ""]
+        lines += comment
+    return lines
+
+
+def test_a_right_comments_section_passes():
+    assert comment_problems(_TASK) == []
+    assert comment_problems(_with(["### Comment 2026-11-30", "Text."],
+                                  ["### Comment 2026-12-02, the owner", "- TO DO - quoted, not an item"])) == []
+
+
+def test_an_item_quoted_in_a_comment_is_not_an_item():
+    lines = _with(["### Comment 2026-11-30", "- DONE - quoted"])
+    assert [l for l in _own(lines) if MARK.match(l)] == ["- TO DO - Something"]
+
+
+def test_a_wrong_comments_section_is_named():
+    undated = _with(["### Comment", "Text."])
+    assert any("YYYY-MM-DD" in p for p in comment_problems(undated))
+    no_separator = _with(["### Comment 2026-11-30", "A."]) + ["### Comment 2026-12-01", "B."]
+    assert any("before it" in p for p in comment_problems(no_separator))
+    bare = _TASK + ["", COMMENTS, "", "### Comment 2026-11-30", "A."]
+    assert any("before '## Comments'" in p for p in comment_problems(bare))
+    first = _TASK[:7] + [SEPARATOR, COMMENTS, "### Comment 2026-11-30", "A.", "## Items", "- TO DO - x"]
+    assert "the comments come after the items" in comment_problems(first)
+    assert "'## Comments' is the last section" in comment_problems(first)
+    empty = _TASK + ["", SEPARATOR, "", COMMENTS, ""]
+    assert "at least one comment under '## Comments'" in comment_problems(empty)
+    loose = _with(["### Comment 2026-11-30", "A."])
+    loose.insert(loose.index(COMMENTS) + 1, "Loose text.")
+    assert "nothing between '## Comments' and the first comment" in comment_problems(loose)
 
 
 def test_a_cancelled_task_says_who_cancelled_it_when_and_why():

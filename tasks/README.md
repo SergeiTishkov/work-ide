@@ -65,7 +65,8 @@ The list is `SCOPES` in `tools/tasks.py`; a new scope goes there and here.
 
 ## Items
 
-The items are the last section. Each is one line starting with
+The items are the last section of the task's own text; only comments
+(below) come after them. Each is one line starting with
 `- TO DO - ` or `- DONE - `, spelled exactly so.
 
 - **A small task** has a few items.
@@ -79,9 +80,45 @@ The items are the last section. Each is one line starting with
   and planning items move into sub-ticket 1, and the rest of the work becomes
   sub-tickets after it.
 
+## Comments
+
+A task takes comments (the owner, 2026-11-30, task 0145): findings from a
+session, an idea for later, an observation that bears on the task but is
+neither a change to its text nor an item. A comment is a unit of its own
+with its date and its text; the task's own text is not rewritten for it.
+
+Comments sit in a `## Comments` section after the items (and after the
+sub-tickets). A line of 72 underscores stands before the section and
+between comments, the separator `emergency.md` uses too. Each comment opens
+with a `### Comment YYYY-MM-DD` heading; who wrote it, when it matters, goes
+on the heading after a comma.
+
+```markdown
+## Items
+- TO DO - <what>
+
+________________________________________________________________________
+
+## Comments
+
+### Comment 2026-11-30
+<text>
+
+________________________________________________________________________
+
+### Comment 2026-12-02, the owner
+<text>
+```
+
+A comment is not an item: a `- TO DO - ` line inside it counts for
+nothing, and work it proposes becomes an item only when the owner agrees.
+A comment goes into a task of any stage. A commit that only adds comments
+changes task files only and needs no task.
+
 `tests/test_tasks.py` checks the format: the five folders, unique numbers,
 the scope of every task from 0052 on, `## Business` first, the marks spelled one way, no TO DO left in a DONE task,
-at least one TO DO in potential, triage and to-do, a `Cancelled:` line in a cancelled task.
+at least one TO DO in potential, triage and to-do, a `Cancelled:` line in a cancelled task, and the shape of
+the comments section.
 
 ## Every commit names its task
 

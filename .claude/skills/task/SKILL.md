@@ -63,6 +63,10 @@ python tools/tasks.py find <two or three words of the change>
 One task per piece of work the owner would name separately. A large one gets
 sub-tickets (`### TO DO - <name>`), not several loose tasks.
 
+Findings, ideas for later and observations that are neither a change to the
+task's text nor an item go into its `## Comments` section as a dated
+comment, without rewriting the task (format: `tasks/README.md`, "Comments").
+
 ## 2. Before every commit: update the task in the same commit
 
 - Mark each item the commit finishes `- DONE - `; add an item for any work
