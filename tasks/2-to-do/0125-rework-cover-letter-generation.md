@@ -87,3 +87,24 @@ the vacancy's requirements to the one episode that answers them. That step
 can be measured on the test set of the comment above: does retrieval pick
 the story each hand-written letter used. An agent around the generation is
 task 0146.
+
+________________________________________________________________________
+
+### Comment 2026-11-30, a variant for the RAG idea
+The owner wants RAG in the project even where the letters alone do not need
+it, as a line for the CV, and agreed to this variant: retrieval over the
+vacancy base, where the size needs it. Measured on 2026-11-30: 234,759
+vacancies, 61,735 with a description over 200 characters, 281 MB of
+description text. Uses named in the conversation:
+
+- "Find similar": vacancies close in meaning to the ones the owner applied
+  to or marked "not for me", not only by keywords.
+- Duplicates across boards: one vacancy on LinkedIn, justjoin and 4dayweek
+  under different titles, which the rules miss today.
+- Search in the app in plain words ("AI agent roles in the EU that hire
+  from Georgia").
+- The letters' story picking from the comment above, on the same machinery
+  with the nine-vacancy test set.
+
+A CV line it would support, once measured: semantic retrieval over 235k job
+postings (embeddings, hybrid search, an eval set from real applications).
