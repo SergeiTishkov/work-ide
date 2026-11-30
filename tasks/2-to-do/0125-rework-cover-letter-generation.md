@@ -108,3 +108,32 @@ description text. Uses named in the conversation:
 
 A CV line it would support, once measured: semantic retrieval over 235k job
 postings (embeddings, hybrid search, an eval set from real applications).
+
+________________________________________________________________________
+
+### Comment 2026-11-30, measure retrieval for the letters with an eval
+The owner asked whether retrieval for the letters could save tokens, and
+whether quality would drop with it. Today's material is 30-40k tokens a
+letter. The conversation's answer, to be checked rather than taken:
+
+- Saving: the owner's material is the same for every letter, so a cached
+  prompt prefix cuts the cost of reading it without dropping anything from
+  the context; retrieval saves tokens only by leaving material out.
+- Quality: leaving material out removes the cross-check. Case from
+  2026-11-30: the owner's Northflank text said their side projects were
+  "never .NET", while the CV's freight app is C#/WPF; the contradiction was
+  seen only with both texts in view. A retrieval that returned the Northflank
+  passage for a TypeScript/Python vacancy would have put a false fact in the
+  letter. (The phrase was removed from the owner's material on 2026-11-30 at
+  the owner's request.)
+- Where retrieval fits the letters: picking, not replacing. It chooses the
+  story for the vacancy's words, then the chosen episode goes in in full
+  with the whole CV for the fact check. And the archive of letters with the
+  owner's messages on them (372 letters, more than a context holds) as the
+  source of two or three approved letters for similar vacancies, as samples
+  of voice.
+- The eval: run the nine vacancies of the first comment two ways, the full
+  material in context and retrieval-as-picking, and compare the story
+  chosen, the fact errors and the input tokens. Either result is a finding
+  for the project and for the owner's CV: tokens saved with no loss on the
+  set, or the measured loss that keeps retrieval to picking.
