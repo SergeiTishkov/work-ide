@@ -361,7 +361,7 @@ class Store {
   // { source: website } — a database collected before 2026-10-04 has none,
   // and the drop-down shows the source's own name.
   // [{ source, site, total, shortlisted, applied }]: everything each board
-  // brought this identity ("Sources...", task 0054).
+  // brought this identity ("Sources", task 0054).
   sourceYield(identity) {
     const db = this.connection(identity);
     if (!db) return [];

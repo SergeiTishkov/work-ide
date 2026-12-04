@@ -168,7 +168,6 @@ button.link { border: none; background: none; color: var(--accent); padding: 0 4
 .menu-item.busy .spinner { flex: none; margin-top: 3px; }
 .menu-item:hover:not(:disabled):not(.inert) { background: var(--accent-soft); }
 .menu-item.inert { opacity: .6; cursor: default; }
-.menu-tip { display: block; font-size: 11.5px; line-height: 1.35; color: var(--muted); margin-top: 2px; }
 /* "Identities": a switch per identity */
 .identity-list { list-style: none; margin: 10px 0; padding: 0; }
 .identity-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--border); }
@@ -532,7 +531,7 @@ button.queued { opacity: .75; }
 }
 .task-tab:hover:not(:disabled) { background: var(--accent); color: #fff; }
 .task-tab[hidden] { display: none; }
-/* "Task scheduler..." */
+/* "Task scheduler" */
 .popup.scheduler { max-width: 720px; max-height: calc(100vh - 120px); overflow: auto; }
 .schedule-list { list-style: none; margin: 10px 0; padding: 0; }
 .schedule-row { display: flex; align-items: flex-start; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--border); }
@@ -556,9 +555,9 @@ button.queued { opacity: .75; }
 .schedule-days { display: inline-flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; }
 .schedule-next { flex-basis: 100%; font-size: 12px; }
 .schedule-filter { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 2px 10px; }
-/* "Settings..." and the stop confirmation: short popups */
+/* "Settings" and the stop confirmation: short popups */
 .popup.settings { max-width: 460px; }
-/* "Sources...": a row a board */
+/* "Sources": a row a board */
 .popup.sources { max-width: 820px; }
 .sources-table { width: 100%; border-collapse: collapse; margin: 10px 0; font-size: 13px; }
 .sources-table th { text-align: left; font-weight: 600; color: var(--muted); border-bottom: 1px solid var(--border); padding: 4px 8px; }

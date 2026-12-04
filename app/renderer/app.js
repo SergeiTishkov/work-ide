@@ -153,7 +153,7 @@
   const REASON_KEYS = { applied: 'reason.applied', rejected: 'reason.rejected', bugged: 'reason.bugged' };
   const LOG_LIMIT = 3000;
   const PANEL_KEY = 'work-ide-task-panel';
-  // The app's own settings (Menu -> Settings...), kept per Windows user with
+  // The app's own settings (Menu -> Settings), kept per Windows user with
   // the rest of the app's storage
   const SETTINGS_KEY = 'work-ide-settings';
   // showFinished and taskOrder: the task list's gear (task 0068)
@@ -170,7 +170,7 @@
     identities: [],
     settings: readSettings(),
     settingsOpen: false,
-    // "Task scheduler...": { list, error, form } while open
+    // "Task scheduler": { list, error, form } while open
     scheduler: null,
     // the task the panel's cross asks about: { id, label }
     confirmStop: null,
@@ -1267,11 +1267,10 @@
   }
 
   // "Review feedback (N)" starts nothing: the review runs from an agent
-  // session, and the item says how.
+  // session. No caption under it (the owner, 2026-12-04, task 0147).
   function feedbackItem(pending) {
     return el('div', { class: 'menu-item inert', role: 'menuitem', 'aria-disabled': 'true' },
-      el('span', { testid: 'run-feedback' }, t('run.feedback', { n: pending })),
-      el('span', { class: 'menu-tip', testid: 'run-feedback-tip' }, t('run.feedback_hint', { identity: state.active })));
+      el('span', { testid: 'run-feedback' }, t('run.feedback', { n: pending })));
   }
 
   function renderMenu(identity, pending) {
@@ -1377,7 +1376,7 @@
         el('button', { testid: 'identities-close', onclick: closeIdentities }, t('identities.close')))));
   }
 
-  // --- "Sources...": how each board fares and what it brings (task 0054) ------
+  // --- "Sources": how each board fares and what it brings (task 0054) ------
   // The last attempt of each board from the pipeline's state file, beside
   // every vacancy it brought this identity: in the base, shortlisted now,
   // applied to. Failing boards first. Read once on opening.
@@ -1447,7 +1446,7 @@
         el('button', { testid: 'sources-close', onclick: closeSources }, t('sources.close')))));
   }
 
-  // --- "Settings...": the app's own settings (the owner, 2026-10-21) ------------
+  // --- "Settings": the app's own settings (the owner, 2026-10-21) ------------
   // The first one: whether the task list is shown at all. Hidden, the tasks
   // run as before; neither the panel nor its tab is there. The second (task
   // 0070): "Copy URL" and "Copy CV/CL Directory Path" minimize the app, so the
@@ -1509,7 +1508,7 @@
         el('button', { testid: 'settings-close', onclick: closeSettings }, t('settings.close')))));
   }
 
-  // --- "Task scheduler...": work on a timetable (task 0061) -------------------
+  // --- "Task scheduler": work on a timetable (task 0061) -------------------
   // The schedules live in the queue's file (tools/schedules.py); the workers
   // queue a schedule's tasks when it is due, and they show in the panel like
   // any other. The time is a preset or a raw cron line; the next three runs

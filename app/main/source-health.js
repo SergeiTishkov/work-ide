@@ -1,5 +1,5 @@
 'use strict';
-// "Sources..." (task 0054): how each board fares and what it brings. The
+// "Sources" (task 0054): how each board fares and what it brings. The
 // pipeline keeps each board's last attempt in <dataDir>/<prefix>_state.json
 // (tools/pipeline.py, `state["sources"]`); the base says how many of its
 // vacancies the identity holds, shortlisted and applied to (store.sourceYield).

@@ -217,7 +217,7 @@ test('the panel folds into a tab at the bottom edge, opens from it, and stays fo
   await expect(panel).toBeVisible();
 });
 
-test('"Settings…" hides the task list: no panel and no tab, the tasks run on; kept after a restart', async ({ page }) => {
+test('"Settings" hides the task list: no panel and no tab, the tasks run on; kept after a restart', async ({ page }) => {
   await open(page);
   await (await command(page, 'run-collect')).click();
   await expect(page.getByTestId('task-panel')).toBeVisible();
@@ -281,26 +281,24 @@ test('collections of several identities queue: the first runs, the others wait t
 });
 
 // The owner, 2026-10-07: the review is started from an agent session, where
-// the person follows and steers it; the button only says so.
+// the person follows and steers it; the button starts nothing. No caption
+// under it (the owner, 2026-12-04, task 0147).
 test('"Review feedback" shows the pending count and starts nothing', async ({ page }) => {
   await open(page);
   const label = await command(page, 'run-feedback');
   await expect(label).toHaveText(en['run.feedback'].replace('{n}', '1'));
-  await expect(page.getByTestId('menu').locator('[aria-disabled="true"]')).toContainText(en['run.feedback'].replace('{n}', '1'));
-  // the item says how the review starts, with the menu open
-  await expect(page.getByTestId('run-feedback-tip')).toHaveText(en['run.feedback_hint'].replace('{identity}', 'sharp'));
+  const item = page.getByTestId('menu').locator('[aria-disabled="true"]');
+  await expect(item).toHaveText(en['run.feedback'].replace('{n}', '1'));
   await label.click();
   await expect(page.getByTestId('menu')).toBeVisible();   // nothing to choose: the menu stays
   expect(await calls(page, 'startRun')).toEqual([]);
   expect(await calls(page, 'enqueueTask')).toEqual([]);
 });
 
-test('"Review feedback" names the identity of the open tab', async ({ page }) => {
+test('"Review feedback" counts for the identity of the open tab', async ({ page }) => {
   await open(page);
   await page.getByTestId('identity-tab-partsharp').click();
   await expect(await command(page, 'run-feedback')).toHaveText(en['run.feedback'].replace('{n}', '0'));
-  await expect(page.getByTestId('run-feedback-tip'))
-    .toHaveText(en['run.feedback_hint'].replace('{identity}', 'partsharp'));
 });
 
 test('"Wrong pick" asks for a reason, saves it, and leaves an undoable stub', async ({ page }) => {
@@ -763,7 +761,7 @@ test('"Copy URL" beside "Open" copies the link and says so', async ({ page }) =>
   await expect(row.getByTestId('btn-copy-url')).toHaveText(en['action.copy_url']);
 });
 
-test('a copy minimizes the app unless "Settings…" turns it off; kept after a restart', async ({ page }) => {
+test('a copy minimizes the app unless "Settings" turns it off; kept after a restart', async ({ page }) => {
   await open(page);
   const row = byId(page, 'a1');
   await row.getByTestId('btn-copy-url').click();
@@ -2354,6 +2352,12 @@ test('the menu holds Collect, Review feedback, Clean up, Identities, Sources, Se
   const items = await page.getByTestId('menu').locator('[role="menuitem"]')
     .evaluateAll((nodes) => nodes.map((n) => n.dataset.testid || n.querySelector('[data-testid]').dataset.testid));
   expect(items).toEqual(['run-collect', 'run-feedback', 'cleanup', 'open-identities', 'open-sources', 'open-scheduler', 'open-settings']);
+  // plain labels, no "…" after them (the owner, 2026-12-04, task 0147)
+  for (const [testid, key] of [['open-identities', 'menu.identities'], ['open-sources', 'menu.sources'],
+    ['open-scheduler', 'menu.scheduler'], ['open-settings', 'menu.settings']]) {
+    await expect(page.getByTestId(testid)).toHaveText(en[key]);
+    expect(en[key]).not.toMatch(/(…|\.\.\.)$/);
+  }
   await page.getByTestId('cleanup').click();
   const dialog = page.getByTestId('cleanup-dialog');
   await expect(dialog).toBeVisible();
@@ -2404,7 +2408,7 @@ test('the menu button spins while a clean-up counts', async ({ page }) => {
 });
 
 
-test.describe('"Task scheduler…"', () => {
+test.describe('"Task scheduler"', () => {
   test.use({ timezoneId: 'UTC' });
 
   const SCHEDULES = [
