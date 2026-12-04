@@ -73,7 +73,10 @@ merges; `--rest` does the whole base afterwards (queued after both, in the
 same collection). Without a flag the command is the full cycle, LinkedIn
 included. A LinkedIn run cut off (a worker restarted, the machine off) is
 not lost: started again, it goes on from the last pair it finished
-(`runs/linkedin_walk.json`, task 0149) and says so in its log.
+(`runs/linkedin_walk.json`, task 0149) and says so in its log. The other
+long stages (the link check, the open-check of the unread, the page reads)
+save what they found every two minutes, so a run started again skips it
+(task 0150; docs/ARCHITECTURE.md, "A long stage keeps its work as it goes").
 
 At the AI usage limit, or with the AI's sign-in failed, the run stops its
 AI work at the first refusal and makes the rest without it

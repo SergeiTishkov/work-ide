@@ -83,8 +83,10 @@ def test_a_page_that_gave_nothing_is_not_refetched_every_run(monkeypatch):
                         lambda url, timeout: _facts(""))
     vacancies = {"a": _vacancy(60, "hot_lead")}
 
-    first = enrich_descriptions.enrich(vacancies)
+    done = []
+    first = enrich_descriptions.enrich(vacancies, on_done=done.append)
     assert first["considered"] == 1 and first["empty"] == 1
+    assert done == [vacancies["a"]], "told after its read (task 0150)"
     assert vacancies["a"]["description_fetch"]["chars"] == 0
 
     second = enrich_descriptions.enrich(vacancies)

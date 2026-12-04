@@ -1484,6 +1484,34 @@ as not processed by the AI, and the AI to read them when it is back.
   repair, the next collection checks again. A broken source is still
   fetched as its fetcher stands meanwhile.
 
+### A long stage keeps its work as it goes (2026-12-05)
+
+The owner, 2026-12-04 (tasks 0149, 0150): a task cut off (a worker
+restarted, the machine off) should go on from where it stopped. Measured on
+the last 25 pipeline logs of sharp: fetch LinkedIn up to 22 h, the
+open-check of the unread vacancies up to 5 h, the link check up to 2 h, the
+missing descriptions 43 min; every other stage under half an hour. The base
+is saved once, at the end of a run, so a run cut off lost all of it.
+
+- **Saved as it goes, skipped when done.** `pipeline.Keeper` upserts the
+  records a long stage changed every `KEEP_EVERY_SECONDS` (120 s) and at the
+  stage's end (`db.save_vacancies` writes only those rows; the run holds the
+  base). The link check skips a link checked in the last 12 hours, the
+  description read a page tried in the last days: a run started again goes
+  on from what was saved, with no state of its own.
+- **The open-check of the unread** asks every unread vacancy (recheck 0 h).
+  An open LinkedIn posting's text comes with the check and is now applied
+  and saved at once, so the posting leaves the unread. A vacancy of another
+  board found open in the last `UNREAD_OPEN_HOURS` (24) and not read since
+  (`pipeline.opened_lately`) goes straight to the page read, not asked again.
+- **The AI read** saves each answer as it comes; **the LinkedIn walk** keeps
+  a checkpoint of its own (`runs/linkedin_walk.json`; "LinkedIn beside the
+  other sources"); **a CV/CL batch** already skipped the documents made.
+  The other stages are not kept: started again, they cost minutes.
+- **The app** draws a bar from the progress lines (`progress.Progress`,
+  "(41%)") on the running step, and on the task while its steps are folded;
+  a batch from its document of all. A task with no count shows none.
+
 ### Reputation on request, not in every collection (2026-10-17)
 
 The owner: reputation lookups did not pay for their time. Until then /run

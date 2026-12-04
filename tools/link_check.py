@@ -38,7 +38,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 from urllib.parse import urlparse
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -182,9 +182,11 @@ def check_links(
     max_workers: int = DEFAULT_MAX_WORKERS,
     timeout: int = DEFAULT_TIMEOUT,
     recheck_after_hours: int = DEFAULT_RECHECK_AFTER_HOURS,
+    on_done: Optional[Callable[[dict], None]] = None,
 ) -> dict:
     """Mutates vacancies in place (adding or updating `link_check` on every
-    record checked). Returns statistics for the run."""
+    record checked). Returns statistics for the run. `on_done` is told of
+    each record checked (the pipeline saves them as it goes, task 0150)."""
     import requests
 
     now = datetime.now(timezone.utc)
@@ -223,6 +225,8 @@ def check_links(
                                                  datetime.now(timezone.utc))
             stats["checked"] += 1
             stats[result["status"]] += 1
+            if on_done is not None:
+                on_done(vacancies[vid])
 
     return stats
 

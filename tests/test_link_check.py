@@ -75,7 +75,10 @@ def test_check_links_classifies_dead_ok_and_unknown(monkeypatch):
         "5": {"id": "5", "url": "https://x/times-out"},  # not in map -> exception -> unknown
     }
 
-    stats = link_check.check_links(vacancies, max_workers=3, timeout=1, recheck_after_hours=12)
+    done = []
+    stats = link_check.check_links(vacancies, max_workers=3, timeout=1, recheck_after_hours=12,
+                                   on_done=done.append)
+    assert sorted(v["id"] for v in done) == ["1", "2", "3", "4", "5"], "each told as checked (task 0150)"
 
     assert vacancies["1"]["link_check"]["status"] == "dead"
     assert vacancies["2"]["link_check"]["status"] == "dead"

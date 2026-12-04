@@ -615,7 +615,7 @@ def test_the_unread_run_checks_reads_the_open_ones_rescores_and_records_a_rebuil
 
     monkeypatch.setattr(availability, "check", check)
 
-    def read(records):
+    def read(records, on_done=None):
         seen["read"] = [r["id"] for r in records]
         for r in records:
             r["description_text"] = "Read by its reader"
@@ -626,6 +626,7 @@ def test_the_unread_run_checks_reads_the_open_ones_rescores_and_records_a_rebuil
     monkeypatch.setattr(pipeline, "ai_check_stage", lambda *a, **k: False)
     monkeypatch.setattr(pipeline, "_save_and_select",
                         lambda v, c, s, kind: seen.update(kind=kind, state=s) or 9)
+    monkeypatch.setattr(pipeline.kb, "save_vacancies", lambda subset: None)
     result = pipeline.run_unread()
     assert seen["checked"] == ["gone", "li", "reed"]
     assert seen["newest_first"] and seen["keep_facts"] and seen["recheck_hours"] == 0
@@ -772,3 +773,94 @@ def test_an_interrupted_linkedin_walk_goes_on_with_the_start_of_the_run_it_conti
                                 "run": {"started_at": old, "covered_before": None}}), encoding="utf-8")
     staged = pipeline.fetch_linkedin_apart()
     assert staged["started_at"] != old and asked["checkpoint_run"]["started_at"] == staged["started_at"]
+
+
+def test_a_long_stage_saves_what_it_changed_as_it_goes(monkeypatch):
+    """Task 0150: the records a stage changed are saved every
+    KEEP_EVERY_SECONDS, the rest at its end; a failed save is said and the
+    run goes on (its final save writes them)."""
+    now = [0.0]
+    saved = []
+    keep = pipeline.Keeper(every=120, save=lambda subset: saved.append(sorted(subset)), clock=lambda: now[0])
+    keep({"id": "a"})
+    now[0] = 60
+    keep({"id": "b"}, {"facts": 1})
+    assert saved == []
+    now[0] = 121
+    keep({"id": "c"})
+    assert saved == [["a", "b", "c"]]
+    keep({"id": "d"})
+    keep.flush()
+    assert saved == [["a", "b", "c"], ["d"]]
+    keep.flush()
+    assert len(saved) == 2, "nothing new: nothing written"
+
+    def broken(subset):
+        raise OSError("the disk")
+    failing = pipeline.Keeper(every=0, save=broken, clock=lambda: 0.0)
+    failing({"id": "e"})
+    assert list(failing.pending) == ["e"], "kept for the next save"
+
+
+def test_an_unread_run_cut_off_goes_on_without_asking_the_open_ones_again(isolated_data_dir, monkeypatch):
+    """Task 0150: the first run found reed open and was cut off before its
+    page was read; the next one reads it at once and asks only the others.
+    LinkedIn's text comes with the check and is saved as it comes."""
+    from datetime import datetime, timedelta, timezone
+
+    import availability
+    import enrich_descriptions
+
+    lately = (datetime.now(timezone.utc) - timedelta(hours=3)).isoformat()
+    long_ago = (datetime.now(timezone.utc) - timedelta(days=3)).isoformat()
+    vacancies = {
+        "reed": {"id": "reed", "url": "https://reed.example/1", "source": "reed",
+                 "link_check": {"status": "ok", "checked_at": lately, "by": availability.BY},
+                 "computed": {"classification": "low_priority"}},
+        "old": {"id": "old", "url": "https://reed.example/2", "source": "reed",
+                "link_check": {"status": "ok", "checked_at": long_ago, "by": availability.BY},
+                "computed": {"classification": "low_priority"}},
+        "li": {"id": "li", "url": "https://www.linkedin.com/jobs/view/4000000001", "source": "linkedin",
+               "link_check": {"status": "ok", "checked_at": lately, "by": availability.BY},
+               "computed": {"classification": "low_priority"}},
+    }
+    monkeypatch.setattr(pipeline, "_load", lambda: (vacancies, {}, {"sources": {}}))
+    seen, saved = {}, []
+
+    def check(unread, on_done=None, **kw):
+        seen["checked"] = sorted(v["id"] for v in unread)
+        changed, facts = {}, {}
+        for v in unread:
+            v["link_check"] = {"status": "ok", "checked_at": datetime.now(timezone.utc).isoformat(),
+                               "by": availability.BY}
+            changed[v["id"]] = v["link_check"]
+            fragment = {"description": "Remote, C#."} if v["source"] == "linkedin" else None
+            if fragment:
+                facts[v["id"]] = fragment
+            on_done(v, fragment)
+            if v["source"] == "linkedin":
+                assert v.get("description_text") == "Remote, C#.", "applied as it comes, not at the end"
+        return {"due": len(unread), "checked": len(unread), "ok": len(unread), "dead": 0, "unknown": 0,
+                "rate_limited": 0, "left_for_next_run": 0, "linkedin_stopped": None,
+                "changed": changed, "facts": facts}
+
+    def read(records, on_done=None):
+        seen["read"] = sorted(r["id"] for r in records)
+        for r in records:
+            r["description_text"] = "Read by its reader"
+            on_done(r)
+        return {**enrich_descriptions.new_stats(), "fetched": len(records)}
+
+    monkeypatch.setattr(availability, "check", check)
+    monkeypatch.setattr(enrich_descriptions, "read", read)
+    monkeypatch.setattr(pipeline.kb, "save_vacancies", lambda subset: saved.append(sorted(subset)))
+    monkeypatch.setattr(pipeline, "rescore_all", lambda subset, *a, **k: seen.update(rescored=sorted(subset)))
+    monkeypatch.setattr(pipeline, "ai_check_stage", lambda *a, **k: False)
+    monkeypatch.setattr(pipeline, "_save_and_select", lambda v, c, s, kind: seen.update(state=s) or 9)
+    pipeline.run_unread()
+    assert seen["checked"] == ["li", "old"], "reed was found open 3 hours ago; old 3 days ago"
+    assert seen["read"] == ["old", "reed"]
+    assert seen["rescored"] == ["li", "old", "reed"]
+    assert sorted(sum(saved, [])) == ["li", "old", "old", "reed"], "each stage saved what it changed"
+    enrich = seen["state"]["last_description_enrich"]
+    assert enrich["linkedin"] == 1 and enrich["fetched"] == 3, "two pages and one fragment"

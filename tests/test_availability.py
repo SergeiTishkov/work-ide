@@ -132,9 +132,12 @@ def test_newest_first_and_the_open_postings_text_kept_apart_from_the_verdict():
     session = FakeSession({"4000000001": Answer(200, OPEN_PAGE), "4000000002": Answer(200, OPEN_PAGE),
                            "4000000003": Answer(200, CLOSED_PAGE)})
     clock = Clock()
+    told = []
     stats = availability.check(vacancies, minutes=30, session=session, sleep=clock.sleep, clock=clock,
-                               now=NOW, newest_first=True, keep_facts=True)
+                               now=NOW, newest_first=True, keep_facts=True,
+                               on_done=lambda v, facts: told.append((v["id"], bool(facts))))
     assert list(stats["changed"]) == ["november", "closed", "october"]
+    assert told == [("november", True), ("closed", False), ("october", True)], "task 0150"
     assert set(stats["facts"]) == {"november", "october"}
     assert stats["facts"]["november"]["description"] == "Build things"
     assert all("facts" not in verdict for verdict in stats["changed"].values())

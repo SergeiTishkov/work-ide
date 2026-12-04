@@ -144,12 +144,16 @@ def check(vacancies: Iterable[dict], *, minutes: float = DEFAULT_MINUTES,
           sleep: Callable[[float], None] = time.sleep,
           clock: Callable[[], float] = time.monotonic,
           now: Optional[datetime] = None, newest_first: bool = False,
-          keep_facts: bool = False) -> dict:
+          keep_facts: bool = False,
+          on_done: Optional[Callable[[dict, Optional[dict]], None]] = None) -> dict:
     """Checks the due vacancies, oldest check first (`newest_first`: the
     vacancies first seen last go first), until the budget ends. Mutates each
     checked record's `link_check`; returns the statistics and
     {"changed": {vacancy id: link_check}} for save(). `keep_facts`: also
-    {"facts": {vacancy id: what an open LinkedIn posting's fragment states}}."""
+    {"facts": {vacancy id: what an open LinkedIn posting's fragment states}}.
+    `on_done(vacancy, facts)` is told of each vacancy checked, with its
+    fragment's facts (task 0150: the pipeline applies and saves them as it
+    goes)."""
     now = now or _now()
     due_ones = [v for v in vacancies if due(v, now, recheck_hours)]
     todo = (sorted(due_ones, key=_newest_first, reverse=True) if newest_first
@@ -220,6 +224,8 @@ def check(vacancies: Iterable[dict], *, minutes: float = DEFAULT_MINUTES,
         stats["changed"][vacancy["id"]] = merged
         stats["checked"] += 1
         stats[result["status"]] += 1
+        if on_done is not None:
+            on_done(vacancy, facts)
     stats["left_for_next_run"] = stats["due"] - stats["checked"]
     return stats
 

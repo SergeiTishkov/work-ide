@@ -45,7 +45,7 @@ import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import common  # noqa: E402
@@ -374,8 +374,10 @@ def wanted_worklist(vacancies: dict, limit: Optional[int] = WANTED_LIMIT) -> lis
 
 def enrich(vacancies: dict, classes=HEAD_CLASSES, limit: int = DEFAULT_LIMIT,
            need_employment_types: bool = False,
-           wanted_limit: int = WANTED_LIMIT) -> dict:
-    """Fetches the missing descriptions. Mutates `vacancies` in place.
+           wanted_limit: int = WANTED_LIMIT,
+           on_done: Optional[Callable[[dict], None]] = None) -> dict:
+    """Fetches the missing descriptions. Mutates `vacancies` in place;
+    `on_done` is told of each record read (task 0150).
 
     Never raises: a description is an improvement, and failing to get one must
     not stop a research cycle. One vacancy failing must not stop the rest
@@ -393,6 +395,8 @@ def enrich(vacancies: dict, classes=HEAD_CLASSES, limit: int = DEFAULT_LIMIT,
     for key in keys:
         tick()
         read_one(vacancies[key], stats)
+        if on_done is not None:
+            on_done(vacancies[key])
     return stats
 
 
@@ -476,7 +480,7 @@ def new_stats() -> dict:
             "closed": 0, "declared_remote": 0, "salary_found": 0}
 
 
-def read(records: list) -> dict:
+def read(records: list, on_done: Optional[Callable[[dict], None]] = None) -> dict:
     """Reads the pages of the given vacancies, those whose source has a
     reader (READABLE_SOURCES), with no worklist and no limit: the caller
     chose them (pipeline.py --links --read, task 0129)."""
@@ -488,6 +492,8 @@ def read(records: list) -> dict:
     for record in todo:
         tick()
         read_one(record, stats)
+        if on_done is not None:
+            on_done(record)
     return stats
 
 

@@ -48,7 +48,7 @@ import time
 import traceback
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import List, Optional
+from typing import Callable, List, Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import common  # noqa: E402
@@ -299,6 +299,45 @@ def fetch_params(src: dict) -> dict:
     return params
 
 
+# A long stage saves the records it changed this often (task 0150).
+KEEP_EVERY_SECONDS = 120
+
+
+class Keeper:
+    """The records a long stage changed, saved every KEEP_EVERY_SECONDS
+    (task 0150): the base is otherwise saved once, at the end of the run,
+    and a run cut off lost hours of link checks and page reads. What is
+    saved is skipped by the next run (a link checked or a page read
+    recently), so a run started again goes on from there. Upserts only
+    these rows (db.save_vacancies); the run holds the base."""
+
+    def __init__(self, every: float = KEEP_EVERY_SECONDS, save: Optional[Callable[[dict], None]] = None,
+                 clock: Callable[[], float] = time.monotonic) -> None:
+        self.every, self.clock = every, clock
+        self.save = save or kb.save_vacancies
+        self.pending: dict = {}
+        self.last = clock()
+        self.saved = 0
+
+    def __call__(self, record: dict, *_ignored) -> None:
+        if record.get("id"):
+            self.pending[record["id"]] = record
+        if self.clock() - self.last >= self.every:
+            self.flush()
+
+    def flush(self) -> None:
+        self.last = self.clock()
+        if not self.pending:
+            return
+        try:
+            self.save(dict(self.pending))
+            self.saved += len(self.pending)
+        except Exception as exc:  # noqa: BLE001 - the run goes on; its final save writes them
+            progress.log(f"   !! {len(self.pending)} records not saved as they go: {type(exc).__name__}: {exc}")
+            return
+        self.pending.clear()
+
+
 def fetch_source_safely(name: str, fetch_fn, params: Optional[dict] = None):
     """Never raises — network or parsing bugs in one source must not bring down
     the whole research cycle.
@@ -429,7 +468,9 @@ def finalize(vacancies: dict, prev_companies: dict, state: dict,
     with progress.stage("mark near-duplicates") as st:
         st.note = f"{kb.mark_duplicates(vacancies)} marked"
     with progress.stage("check links") as st:
-        link_stats = link_check.check_links(vacancies)
+        keep = Keeper()
+        link_stats = link_check.check_links(vacancies, on_done=keep)
+        keep.flush()
         st.note = _stats_note(link_stats)
     state["last_link_check"] = link_stats
     with progress.stage("rebuild companies") as st:
@@ -450,9 +491,11 @@ def finalize(vacancies: dict, prev_companies: dict, state: dict,
         # A search that asks about hours also needs the page of a vacancy that
         # already has text but no stated engagement — see worklist().
         with progress.stage("fetch missing descriptions") as st:
+            keep = Keeper()
             state["last_description_enrich"] = enrich_descriptions.enrich(
                 vacancies, classes=description_classes,
-                need_employment_types=bool(criteria.get("engagement_fit")))
+                need_employment_types=bool(criteria.get("engagement_fit")), on_done=keep)
+            keep.flush()
             st.note = _stats_note(state["last_description_enrich"])
     except Exception as exc:  # noqa: BLE001 — a description must not kill the cycle
         state["last_description_enrich"] = {"error": f"{type(exc).__name__}: {exc}"}
@@ -1183,6 +1226,26 @@ def unread_vacancies(vacancies: dict) -> list:
     ]
 
 
+# How long a vacancy found open by a cut-off open-check counts as open
+# without asking again (task 0150).
+UNREAD_OPEN_HOURS = 24
+
+
+def opened_lately(vacancy: dict, now: Optional[datetime] = None) -> bool:
+    """Found open by the open-check (availability) in the last
+    UNREAD_OPEN_HOURS, its page not read since: an open-check cut off
+    between its two stages. Not LinkedIn's (their text comes with the
+    check), not one whose page read was tried recently and failed."""
+    check = vacancy.get("link_check") or {}
+    if (check.get("by") != availability.BY or check.get("status") != "ok"
+            or vacancy.get("source") == "linkedin" or link_check.is_linkedin_url(vacancy.get("url") or "")
+            or enrich_descriptions._attempted_recently(vacancy)):
+        return False
+    checked = _parse_stamp(check.get("checked_at"))
+    now = now or datetime.now(timezone.utc)
+    return checked is not None and now - checked <= timedelta(hours=UNREAD_OPEN_HOURS)
+
+
 def run_unread(minutes: float = UNREAD_MINUTES) -> dict:
     """The vacancies left unread, read (task 0129): each asked first whether
     it is still open (tools/availability.py, newest first). LinkedIn: one
@@ -1197,26 +1260,53 @@ def run_unread(minutes: float = UNREAD_MINUTES) -> dict:
     vacancies, companies, state = _load()
     criteria, profile = score.load_criteria(), score.load_profile()
     unread = unread_vacancies(vacancies)
+    # Found open by a run cut off before it read their pages (task 0150):
+    # read now, not asked again. LinkedIn's are asked again: their text
+    # comes with the check (the fragment), not from a page read.
+    waiting = [v for v in unread if opened_lately(v)]
+    asked = [v for v in unread if not opened_lately(v)]
+    if waiting:
+        progress.log(f"   {progress.number(len(waiting))} found open by a run cut off before their pages "
+                     f"were read: read now, not checked again")
+    read = enrich_descriptions.new_stats()
+    read["linkedin"] = 0
+    keep = Keeper()
+    applied: set = set()
+
+    def apply_fragment(vacancy: dict, facts: Optional[dict]) -> None:
+        if facts and vacancy["id"] not in applied and (vacancy.get("link_check") or {}).get("status") == "ok":
+            applied.add(vacancy["id"])
+            enrich_descriptions.apply_facts(vacancy, facts, read)
+            read["linkedin"] += 1
+
+    def checked_one(vacancy: dict, facts: Optional[dict]) -> None:
+        # an open LinkedIn posting's text, kept at once (task 0150)
+        apply_fragment(vacancy, facts)
+        keep(vacancy)
+
     with progress.stage(f"check that the unread vacancies are open "
-                        f"({progress.number(len(unread))} unread)") as st:
-        checked = availability.check(unread, minutes=minutes, recheck_hours=0,
-                                     newest_first=True, keep_facts=True)
+                        f"({progress.number(len(asked))} unread)") as st:
+        checked = availability.check(asked, minutes=minutes, recheck_hours=0,
+                                     newest_first=True, keep_facts=True, on_done=checked_one)
         fragments = checked.pop("facts")
         changed = checked.pop("changed")
+        for vid, facts in fragments.items():
+            apply_fragment(vacancies[vid], facts)
+        keep.flush()
         st.note = availability.note(checked)
     state["last_link_check"] = checked
-    opened = [vacancies[vid] for vid, verdict in changed.items() if verdict.get("status") == "ok"]
+    opened = [vacancies[vid] for vid, verdict in changed.items()
+              if verdict.get("status") == "ok" and vid not in fragments] + waiting
     with progress.stage(f"fetch missing descriptions of the open ones "
-                        f"({progress.number(len(opened))})") as st:
-        read = enrich_descriptions.read([v for v in opened if v["id"] not in fragments])
-        read["linkedin"] = 0
-        for record in opened:
-            if record["id"] in fragments:
-                enrich_descriptions.apply_facts(record, fragments[record["id"]], read)
-                read["linkedin"] += 1
+                        f"({progress.number(len(opened) + read['linkedin'])})") as st:
+        pages = enrich_descriptions.read(opened, on_done=keep)
+        keep.flush()
+        for key, value in pages.items():
+            if isinstance(value, (int, float)) and key != "linkedin":
+                read[key] = read.get(key, 0) + value
         st.note = _stats_note(read)
     state["last_description_enrich"] = read
-    touched = {vid: vacancies[vid] for vid in changed}
+    touched = {vid: vacancies[vid] for vid in [*changed, *(v["id"] for v in waiting)]}
     with progress.stage(f"rescore the base, with the new descriptions "
                         f"({progress.number(len(touched))} vacancies)"):
         rescore_all(touched, criteria, profile, companies)
