@@ -2106,13 +2106,21 @@ test('a collection shows its steps under it while it runs, folded or opened by i
   await expect(step(1)).toContainText('linkedin pairs: 36/168');
   await expect(step(1)).toContainText(/1:0[5-9]/);   // its time counts on
   await expect(step(2)).toContainText('a stage the app has no name for');
+  // how far it is, as a bar (task 0149): on the running step while the steps
+  // are shown, on the task while they are folded; none for a step with no count
+  await expect(page.getByTestId('task-step-bar-1-1')).toHaveAttribute('value', '21');
+  await expect(page.getByTestId('task-step-bar-1-0')).toHaveCount(0);
+  await expect(page.getByTestId('task-bar-1')).toHaveCount(0);
   await page.getByTestId('task-1').getByTestId('task-fold').click();
   await expect(step(0)).toHaveCount(0);
+  await expect(page.getByTestId('task-bar-1')).toHaveAttribute('value', '21');
+  await expect(page.getByTestId('task-bar-1')).toHaveAttribute('title', `${en['step.fetch']}: 21%`);
   await page.getByTestId('task-1').getByTestId('task-fold').click();
   await expect(step(0)).toBeVisible();
   await page.evaluate(() => window.__finishCollect({ ok: true, code: 0 }));
   await expect(page.getByTestId('task-1')).toHaveAttribute('data-state', 'done');
   await expect(step(0)).toHaveCount(0);   // an ended collection folds its steps
+  await expect(page.getByTestId('task-bar-1')).toHaveCount(0);   // and has no bar
   await page.getByTestId('task-1').getByTestId('task-fold').click();
   await expect(step(0)).toBeVisible();
 });
@@ -2157,6 +2165,8 @@ test('the CV/CL batch is one task: its progress, its document on the card, its l
   const task = page.getByTestId('task-batch');
   await expect(task).toHaveAttribute('data-state', 'running');
   await expect(task).toContainText(`${en['task.kind.batch']} · sharp, partsharp · 8/971`);
+  await expect(task.getByTestId('task-bar-batch')).toHaveAttribute('max', '100');   // task 0149
+  await expect(task.getByTestId('task-bar-batch')).toHaveAttribute('value', '0');   // 8 of 971
   await expect(task).toContainText('Senior .NET Developer a1');
   await expect(task).toContainText(en['batch.summary'].replace('{made}', '6').replace('{gone}', '0').replace('{failed}', '1'));
   const row = byId(page, 'a1');

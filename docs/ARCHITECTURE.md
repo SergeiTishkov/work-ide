@@ -1170,7 +1170,25 @@ foreground command. The pipeline's first line names its queue task
 ("started (queue task 10)"); the worker follows only that task's logs (it
 used to mirror a LinkedIn run beside it too), and a session that ends with a
 log of its task lacking "pipeline finished" is queued again, up to
-`MAX_ATTEMPTS` starts, then failed with the log's last line.
+`MAX_ATTEMPTS` starts, then failed with the log's last line. (Removed with
+the session itself on 2026-12-04, task 0148: the worker runs the pipeline.)
+
+**The walk is kept as it goes** (task 0149). On 2026-12-04 the walk of
+sharp, 189 pairs, was at 32 after six hours with 548 answers 429; its own
+estimate was 31 hours more, and an interruption started it from the first
+pair. The fetcher writes the walk (its records, the pairs done, the
+descriptions read, its counts and pause) to
+`runs/linkedin_walk.json` after every pair and every 10 description reads
+(`fetch_linkedin.fetch(checkpoint_to=...)`), never in the middle of a pair.
+A LinkedIn run that finds it goes on from there when it asks the same
+pairs (the keywords, the countries, the paging), and starts anew when they
+changed. The window is not part of the match: the remaining pairs are asked
+for the days since the last collection as they are on the day of the
+resume, and the run keeps the start and the coverage of the run it
+continues (`checkpoint_run`), so the pairs read before are not taken for
+covered up to the resume. A kept walk older than `LINKEDIN_FULL_DAYS` starts
+anew. The file is removed once the fetch is staged; a fetch that crashed
+keeps it.
 
 The pacing of the fetch changed the same day (docs/sources/linkedin.md, "429
 and dropped connections"; "What each query brought").
@@ -1407,8 +1425,10 @@ looking finished with an error count.
   wordings Claude Code is known to print, and is to be checked against the
   first real one.
 - **The stage stops and keeps what it did.** `ai_screen` sends no call after
-  the first refusal (the calls already in flight finish), saves the
-  answers given, and raises with its stats. The pipeline goes on without
+  the first refusal (the calls already in flight finish), and raises with
+  its stats. Each answer is saved as it comes (task 0149: until then they
+  were written at the end of the screen, and a run cut off in the middle
+  lost every answer it had paid for). The pipeline goes on without
   AI: links, channels and the selection are made. A run that fetches (the
   top, the rest, LinkedIn, the full cycle) then ends done and queues an
   `ai` task for what it did not read; only that read, the `ai` task,

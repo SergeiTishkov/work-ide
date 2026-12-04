@@ -46,7 +46,7 @@ import sqlite3
 import sys
 import time
 import traceback
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import List, Optional
 
@@ -922,13 +922,24 @@ def linkedin_staged_path() -> Path:
     return common.DATA_DIR / "runs" / "linkedin_fetched.json"
 
 
+def linkedin_walk_path() -> Path:
+    """The LinkedIn walk's checkpoint while it fetches (task 0149): a run
+    interrupted goes on from the pair it stopped at."""
+    return common.DATA_DIR / "runs" / "linkedin_walk.json"
+
+
 def fetch_linkedin_apart() -> Optional[dict]:
     """The LinkedIn run's first half: its window fetched without holding the
     base, so the other runs go on meanwhile, and kept in
     linkedin_staged_path(). Writes nothing else: the window is read from the
     state, and the base is only asked whether it holds a LinkedIn vacancy.
     One LinkedIn fetch at a time on the machine (runstate.LinkedInFetch).
-    None when this identity does not fetch LinkedIn."""
+    The walk is kept in linkedin_walk_path() as it goes: a run started again
+    after an interruption goes on from there (task 0149), with the start and
+    the coverage of the run it continues, so the days of the pairs read
+    before are not taken for covered up to now. A kept walk older than
+    LINKEDIN_FULL_DAYS starts anew. None when this identity does not fetch
+    LinkedIn."""
     criteria = score.load_criteria()
     linkedin = [s for s in fetched_sources(load_sources_config(), criteria)
                 if s.get("name") == "linkedin"]
@@ -938,19 +949,34 @@ def fetch_linkedin_apart() -> Optional[dict]:
 
     state = common.load_json(common.STATE_PATH, default={})
     days = linkedin_window_of(state, db.any_from_source("linkedin"))
-    covered_before = linkedin_covered_to(state)
     path = linkedin_staged_path()
     if path.exists():
         progress.log("   an earlier LinkedIn fetch was never merged; its days are asked again")
+    walk_path = linkedin_walk_path()
     with runstate.LinkedInFetch():
-        started_at = datetime.now(timezone.utc)
+        now = datetime.now(timezone.utc)
+        kept = fetch_linkedin.read_checkpoint(walk_path)
+        run = (kept or {}).get("run") or {}
+        started_at = _parse_stamp(run.get("started_at"))
+        if started_at is not None and now - started_at <= timedelta(days=LINKEDIN_FULL_DAYS):
+            covered_before = run.get("covered_before")
+        else:
+            if kept is not None:
+                progress.log(f"   the LinkedIn walk kept at {kept.get('saved_at')} is older than "
+                             f"{LINKEDIN_FULL_DAYS} days; the walk starts anew")
+                walk_path.unlink(missing_ok=True)
+            started_at, covered_before = now, linkedin_covered_to(state)
+        params = {**fetch_params(linkedin[0]), **linkedin_params(days), "checkpoint_to": walk_path,
+                  "checkpoint_run": {"started_at": started_at.isoformat(), "covered_before": covered_before}}
         with progress.stage(f"fetch LinkedIn ({linkedin_window_text(days)})") as st:
-            records, note = fetch_source_safely(
-                "linkedin", FETCHERS["linkedin"], {**fetch_params(linkedin[0]), **linkedin_params(days)})
+            records, note = fetch_source_safely("linkedin", FETCHERS["linkedin"], params)
             st.note = f"{progress.number(len(records))} records"
     staged = {"started_at": started_at.isoformat(), "days": days, "covered_before": covered_before,
               "note": note, "records": records}
     common.save_json_atomic(path, staged)
+    if not str(note or "").startswith("CRASHED"):
+        # The fetch ended; a crashed one keeps its walk for the next run.
+        walk_path.unlink(missing_ok=True)
     return staged
 
 

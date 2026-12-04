@@ -728,3 +728,47 @@ def test_the_top_run_says_whether_the_template_moved_ahead(isolated_data_dir, mo
     assert pipeline.check_template() == "no updates"
     monkeypatch.setattr(templates, "update_available", lambda prefix: 1 / 0)
     assert pipeline.check_template().startswith("not checked")
+
+
+def test_an_interrupted_linkedin_walk_goes_on_with_the_start_of_the_run_it_continues(
+        isolated_data_dir, monkeypatch):
+    """Task 0149: the walk is kept while it goes; a run started again goes
+    on from it, and the coverage is noted from the first run's start, so the
+    days of the pairs read before are not taken for covered up to now."""
+    from datetime import datetime, timedelta, timezone
+
+    import fetch_linkedin
+
+    asked = {}
+
+    def linkedin(**params):
+        asked.clear()
+        asked.update(params)
+        return [_linkedin_card(1)], answers.pop(0)
+
+    answers = ["CRASHED: OSError: the disk", "queries 1, pages 1", "queries 1, pages 1"]
+    monkeypatch.setattr(pipeline, "FETCHERS", {"linkedin": linkedin})
+    monkeypatch.setattr(pipeline, "load_sources_config",
+                        lambda: [{"name": "linkedin", "params": {"keywords": [".NET"]}}])
+    walk = pipeline.linkedin_walk_path()
+    walk.parent.mkdir(parents=True, exist_ok=True)
+    first = (datetime.now(timezone.utc) - timedelta(days=2)).isoformat()
+    walk.write_text(json.dumps({"version": fetch_linkedin.CHECKPOINT_VERSION, "saved_at": first,
+                                "run": {"started_at": first, "covered_before": "2026-11-27T01:00:00+00:00"},
+                                "plan": {}, "pairs_done": [], "read": [], "walk": {}}), encoding="utf-8")
+
+    staged = pipeline.fetch_linkedin_apart()
+    assert asked["checkpoint_to"] == walk
+    assert asked["checkpoint_run"] == {"started_at": first, "covered_before": "2026-11-27T01:00:00+00:00"}
+    assert (staged["started_at"], staged["covered_before"]) == (first, "2026-11-27T01:00:00+00:00")
+    assert walk.exists(), "a crashed fetch keeps its walk for the next run"
+
+    staged = pipeline.fetch_linkedin_apart()
+    assert staged["started_at"] == first
+    assert not walk.exists(), "the fetch ended: its walk is in the staged file now"
+
+    old = (datetime.now(timezone.utc) - timedelta(days=pipeline.LINKEDIN_FULL_DAYS + 1)).isoformat()
+    walk.write_text(json.dumps({"version": fetch_linkedin.CHECKPOINT_VERSION, "saved_at": old,
+                                "run": {"started_at": old, "covered_before": None}}), encoding="utf-8")
+    staged = pipeline.fetch_linkedin_apart()
+    assert staged["started_at"] != old and asked["checkpoint_run"]["started_at"] == staged["started_at"]

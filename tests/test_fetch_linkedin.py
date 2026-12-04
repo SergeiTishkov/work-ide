@@ -577,3 +577,110 @@ def test_contract_fails_when_a_region_query_leaves_its_country():
     elsewhere = "".join(_card(i, _RECENT, where="London, Ontario, Canada") for i in range(10))
     result = _check(_linkedin(region_page=elsewhere))
     assert result["status"] == "broken" and "region" in result["detail"]
+
+
+# ---------------------------------------------------------------------------
+# The walk's checkpoint (task 0149): a run of 189 pairs took more than a day
+# on 2026-12-04, and an interruption started it from the first pair again.
+# ---------------------------------------------------------------------------
+
+class _Killed(BaseException):
+    """A worker restarted, the machine turned off: nothing the walk catches."""
+
+
+def _search_of(ids_by_location, calls, kill_at=None):
+    def fake(keyword, location, start, timeout, posted_within_days=None):
+        if (keyword, location) == kill_at:
+            raise _Killed()
+        calls.append((keyword, location, start))
+        if start:
+            return ""
+        return "".join(_card(i) for i in ids_by_location[location])
+    return fake
+
+
+def test_an_interrupted_walk_goes_on_from_the_pair_it_stopped_at(monkeypatch, tmp_path):
+    kept = tmp_path / "linkedin_walk.json"
+    ids = {"Israel": [1, 2], "France": [2, 3], "Spain": [4]}
+    calls = []
+    _quiet(monkeypatch, _search_of(ids, calls, kill_at=("C#", "France")))
+    run = {"started_at": "2026-12-03T21:00:00+00:00", "covered_before": None}
+    try:
+        fetch_linkedin.fetch(keywords=["C#"], locations=["Israel", "France", "Spain"], enrich_limit=0,
+                             split_at_ceiling=False, checkpoint_to=kept, checkpoint_run=run)
+    except _Killed:
+        pass
+    saved = fetch_linkedin.read_checkpoint(kept)
+    assert saved["pairs_done"] == [["C#", "Israel"]] and saved["run"] == run
+    assert len(saved["walk"]["records"]) == 2
+
+    calls.clear()
+    _quiet(monkeypatch, _search_of(ids, calls))
+    records, note = fetch_linkedin.fetch(keywords=["C#"], locations=["Israel", "France", "Spain"],
+                                         enrich_limit=0, split_at_ceiling=False, checkpoint_to=kept)
+    assert {location for _, location, _ in calls} == {"France", "Spain"}, "Israel is not asked again"
+    found = {r["url"].rsplit("-", 1)[-1].split("?")[0]: r["found_by"] for r in records}
+    assert found == {"1": ["C# @ Israel"], "2": ["C# @ Israel", "C# @ France"],
+                     "3": ["C# @ France"], "4": ["C# @ Spain"]}
+    assert "queries 3" in note and "pages 3" in note, "the counts go on from the kept walk"
+
+
+def test_a_kept_walk_of_other_pairs_is_not_resumed(monkeypatch, tmp_path):
+    kept = tmp_path / "linkedin_walk.json"
+    ids = {"Israel": [1], "France": [2]}
+    calls = []
+    _quiet(monkeypatch, _search_of(ids, calls, kill_at=("C#", "France")))
+    try:
+        fetch_linkedin.fetch(keywords=["C#"], locations=["Israel", "France"], enrich_limit=0,
+                             split_at_ceiling=False, checkpoint_to=kept)
+    except _Killed:
+        pass
+    calls.clear()
+    _quiet(monkeypatch, _search_of(ids, calls))
+    records, _ = fetch_linkedin.fetch(keywords=[".NET"], locations=["Israel", "France"], enrich_limit=0,
+                                      split_at_ceiling=False, checkpoint_to=kept)
+    assert {(k, location) for k, location, _ in calls} == {(".NET", "Israel"), (".NET", "France")}
+    assert all(r["found_by"][0].startswith(".NET") for r in records)
+
+
+def test_an_unreadable_or_foreign_checkpoint_starts_the_walk_anew(monkeypatch, tmp_path):
+    kept = tmp_path / "linkedin_walk.json"
+    calls = []
+    _quiet(monkeypatch, _search_of({"Israel": [1]}, calls))
+    for content in ("{not json", json.dumps({"version": 99, "pairs_done": [["C#", "Israel"]]})):
+        kept.write_text(content, encoding="utf-8")
+        calls.clear()
+        records, _ = fetch_linkedin.fetch(keywords=["C#"], locations=["Israel"], enrich_limit=0,
+                                          split_at_ceiling=False, checkpoint_to=kept)
+        assert calls and len(records) == 1
+
+
+def test_the_descriptions_read_before_an_interruption_are_not_read_again(monkeypatch, tmp_path):
+    kept = tmp_path / "linkedin_walk.json"
+    ids = {"Israel": list(range(1, 15))}
+    read = []
+
+    def facts(url, timeout):
+        if len(read) == 12 and stop["now"]:
+            raise _Killed()
+        read.append(url)
+        return {"description": f"text of {url}"}
+
+    stop = {"now": True}
+    _quiet(monkeypatch, _search_of(ids, []))
+    monkeypatch.setattr(fetch_linkedin, "fetch_page_facts", facts)
+    try:
+        fetch_linkedin.fetch(keywords=["C#"], locations=["Israel"], split_at_ceiling=False,
+                             checkpoint_to=kept)
+    except _Killed:
+        pass
+    assert len(fetch_linkedin.read_checkpoint(kept)["read"]) == fetch_linkedin.CHECKPOINT_EVERY_READS
+    first = list(read)
+    read.clear()
+    stop["now"] = False
+    records, note = fetch_linkedin.fetch(keywords=["C#"], locations=["Israel"], split_at_ceiling=False,
+                                         checkpoint_to=kept)
+    assert not set(read) & set(first[:fetch_linkedin.CHECKPOINT_EVERY_READS])
+    assert len(read) == 14 - fetch_linkedin.CHECKPOINT_EVERY_READS
+    assert all(r.get("description_text") for r in records)
+    assert "with description 14" in note

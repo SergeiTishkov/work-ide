@@ -294,3 +294,36 @@ def test_the_system_prompt_names_the_persons_languages_and_its_hash_covers_them(
     assert ai_screen.brief_hash("brief", ["english"]) != ai_screen.brief_hash("brief", ["english", "russian"])
     assert ai_screen.brief_hash("brief", []) == ai_screen.brief_hash("brief")
     assert {"posting_languages", "required_languages"} <= set(ai_screen.SCHEMA["required"])
+
+
+class _Killed(BaseException):
+    """The run cut off: a worker restarted, the machine turned off."""
+
+
+def test_an_answer_is_saved_as_it_comes_so_a_cut_off_run_keeps_what_it_paid_for(isolated_data_dir):
+    """Task 0149: the answers were written once, at the end of the screen;
+    a run cut off in the middle lost every answer it had paid for."""
+    with db.session():
+        pass
+    vacancies = {vid: _record(vid) for vid in ("a", "b", "c")}
+    asked = []
+
+    def call(system_prompt, text, workdir=None):
+        if len(asked) == 2:
+            raise _Killed()
+        asked.append(text)
+        return {"is_job_posting": True, "work_arrangement": "remote", "location_ok": "yes",
+                "role_fit": "good", "verdict": "keep", "reason": "remote"}, 0.001
+
+    try:
+        ai_screen.screen(vacancies, "ftf", "a .NET engineer in Georgia", call=call, workers=1)
+    except _Killed:
+        pass
+    with db.session() as conn:
+        assert len(ai_screen.load(conn, "ftf")) == 2
+    asked.clear()
+    vacancies = {vid: _record(vid) for vid in ("a", "b", "c")}
+    again = ai_screen.screen(vacancies, "ftf", "a .NET engineer in Georgia", call=lambda *a, **k: (
+        asked.append(1) or ({"is_job_posting": True, "work_arrangement": "remote", "location_ok": "yes",
+                             "role_fit": "good", "verdict": "keep", "reason": "remote"}, 0.001)), workers=1)
+    assert again["screened"] == 1 and len(asked) == 1, "only the one left is asked"

@@ -387,12 +387,16 @@ def screen(vacancies: dict, prefix: str, brief: str, *, classes=SCREENED_CLASSES
                     failed.append(vid)
                     stats["last_error"] = str(exc)[:200]
                 return None
+            row = (vid, answer, text_hash(record))
             with lock:
+                # Saved as it comes (task 0149): a run cut off keeps what it
+                # paid for, and the next one asks only what is left.
+                _store(prefix, digest, [row])
                 stats["screened"] += 1
                 stats["cost_usd"] += cost
                 stats["rejected" if answer["verdict"] == "reject" else "kept"] += 1
                 tick()
-            return vid, answer, text_hash(record)
+            return row
 
         results, todo = [], keys
         for round_no in range(RETRY_ROUNDS + 1):
@@ -409,15 +413,6 @@ def screen(vacancies: dict, prefix: str, brief: str, *, classes=SCREENED_CLASSES
         stats["errors"] = len(failed)
         for _ in failed:
             tick()
-    now = datetime.now(timezone.utc).isoformat()
-    with db.session() as conn:
-        conn.executemany(
-            "INSERT INTO ai_screens (identity_id, vacancy_id, text_hash, brief_hash, result, model, screened_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(identity_id, vacancy_id) DO UPDATE SET "
-            "text_hash = excluded.text_hash, brief_hash = excluded.brief_hash, result = excluded.result, "
-            "model = excluded.model, screened_at = excluded.screened_at",
-            [(prefix, vid, th, digest, json.dumps(answer, ensure_ascii=False), MODEL, now)
-             for vid, answer, th in results])
     for vid, answer, th in results:
         stored[vid] = {**answer, "text_hash": th, "brief_hash": digest}
     attach(vacancies, stored)
@@ -427,6 +422,19 @@ def screen(vacancies: dict, prefix: str, brief: str, *, classes=SCREENED_CLASSES
         limited[0].stats = stats
         raise limited[0]
     return stats
+
+
+def _store(prefix: str, digest: str, rows: list) -> None:
+    """Answers into the ai_screens table, one transaction."""
+    now = datetime.now(timezone.utc).isoformat()
+    with db.session() as conn:
+        conn.executemany(
+            "INSERT INTO ai_screens (identity_id, vacancy_id, text_hash, brief_hash, result, model, screened_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(identity_id, vacancy_id) DO UPDATE SET "
+            "text_hash = excluded.text_hash, brief_hash = excluded.brief_hash, result = excluded.result, "
+            "model = excluded.model, screened_at = excluded.screened_at",
+            [(prefix, vid, th, digest, json.dumps(answer, ensure_ascii=False), MODEL, now)
+             for vid, answer, th in rows])
 
 
 def attach(vacancies: dict, stored: dict) -> None:

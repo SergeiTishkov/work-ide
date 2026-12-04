@@ -71,7 +71,9 @@ it itself, no agent session, task 0148);
 fetches for hours without holding the base, then waits for the base and
 merges; `--rest` does the whole base afterwards (queued after both, in the
 same collection). Without a flag the command is the full cycle, LinkedIn
-included.
+included. A LinkedIn run cut off (a worker restarted, the machine off) is
+not lost: started again, it goes on from the last pair it finished
+(`runs/linkedin_walk.json`, task 0149) and says so in its log.
 
 At the AI usage limit, or with the AI's sign-in failed, the run stops its
 AI work at the first refusal and makes the rest without it

@@ -504,6 +504,13 @@ button.cv .spinner { display: inline-block; vertical-align: -1px; margin-right: 
 .task-step.done .task-icon { color: var(--applied); font-weight: 700; }
 .task-step.failed .task-icon { color: var(--danger); }
 .step-detail { margin-left: 8px; color: var(--muted); font-size: 11.5px; }
+/* how far a running task or step is (task 0149) */
+.task-bar {
+  flex: none; width: 72px; height: 6px; border: none; border-radius: 3px; overflow: hidden;
+  background: var(--accent-soft); appearance: none; -webkit-appearance: none;
+}
+.task-bar::-webkit-progress-bar { background: var(--accent-soft); border-radius: 3px; }
+.task-bar::-webkit-progress-value { background: var(--accent); border-radius: 3px; }
 .step-time { flex: none; color: var(--muted); font-variant-numeric: tabular-nums; font-size: 11.5px; }
 .spinner.small {
   width: 10px; height: 10px; border-width: 2px;

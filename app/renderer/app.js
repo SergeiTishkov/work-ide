@@ -3490,6 +3490,33 @@
     return [state, summary].filter(Boolean).join(' · ');
   }
 
+  // How far a running step or task is, when its log says so (task 0149):
+  // the pipeline's progress lines ("linkedin pairs: 32/189 (16%), ..."), a
+  // batch's document of all. Tasks with no such count show none.
+  function stepPercent(step) {
+    const found = step && step.state === 'running' ? /\((\d{1,3})%\)/.exec(step.progress || '') : null;
+    return found ? Math.min(100, Number(found[1])) : null;
+  }
+
+  function taskProgress(task) {
+    if (task.state !== 'running') return null;
+    if (task.kind === 'batch') {
+      const p = task.progress;
+      return p && p.total ? { percent: Math.min(100, Math.floor((100 * (p.index || 0)) / p.total)), what: '' } : null;
+    }
+    const step = (task.steps || []).find((s) => s.state === 'running');
+    const percent = stepPercent(step);
+    return percent == null ? null : { percent, what: stepName(step) };
+  }
+
+  function progressBar(percent, testid, what) {
+    if (percent == null) return null;
+    return el('progress', {
+      class: 'task-bar', testid, max: '100', value: String(percent),
+      title: [what, `${percent}%`].filter(Boolean).join(': '),
+    });
+  }
+
   function stepName(step) {
     return RUN_STEP_KEYS[step.key] ? t(RUN_STEP_KEYS[step.key]) : step.name || step.key || '?';
   }
@@ -3515,6 +3542,7 @@
       ? el('span', { class: 'spinner small' }) : TASK_STATE_ICONS[step.state]),
     el('span', { class: 'task-label' }, stepName(step),
       (step.progress || step.note) && el('span', { class: 'step-detail' }, step.progress || step.note)),
+    progressBar(stepPercent(step), `task-step-bar-${task.id}-${index}`, stepName(step)),
     el('span', { class: 'step-time', ...(step.began != null ? { 'data-began': String(step.began) } : {}) },
       step.began != null ? stepClock(Date.now() - step.began) : step.duration || '')));
   }
@@ -3693,6 +3721,11 @@
     el('span', { class: 'task-label' }, taskLabel(task),
       TASK_ORIGIN_KEYS[task.origin] && el('span', { class: 'task-auto' }, t(TASK_ORIGIN_KEYS[task.origin])),
       task.kind === 'batch' && el('span', { class: 'step-detail' }, batchStateText(task))),
+    // the task's bar while its steps are folded; unfolded, the running step has it
+    !stepRows(task).length && (() => {
+      const shown = taskProgress(task);
+      return shown && progressBar(shown.percent, `task-bar-${task.id}`, shown.what);
+    })(),
     ACTIVE_TASK.has(task.state) && !task.stopping && el('button', {
       class: 'link task-cancel', testid: 'task-cancel',
       title: task.kind === 'batch' ? t('batch.stop') : t('task.cancel'),
