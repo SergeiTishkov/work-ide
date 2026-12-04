@@ -52,9 +52,11 @@ class UsageLimit(Exception):
     """The account's usage limit: no call goes through until `resets_at`
     (None when the answer did not say)."""
 
-    def __init__(self, text: str, resets_at: Optional[datetime] = None) -> None:
+    def __init__(self, text: str, resets_at: Optional[datetime] = None, *, sign_in: bool = False) -> None:
         self.text = (text or "").strip()[:300]
         self.resets_at = resets_at
+        # the sign-in failed, not the limit (task 0148): no reset comes by itself
+        self.sign_in = sign_in
         super().__init__(f"{MARK}; resets at {self.when()}: {self.text}")
 
     def when(self) -> str:
@@ -118,11 +120,29 @@ def reset_time(text: str, now: Optional[datetime] = None) -> Optional[datetime]:
     return None
 
 
+# A sign-in that failed holds the AI like the limit (task 0148): nothing goes
+# through until the person signs in again, so the AI work waits and the
+# queue's check (tools/taskd.py probe_limit) looks again every
+# taskq.AI_CHECK_EVERY. Seen on 2026-12-04 at 01:00: "Failed to authenticate:
+# OAuth session expired and could not be refreshed"; the rest are the
+# wordings Claude Code prints for a missing or refused sign-in.
+_SIGN_IN = re.compile(
+    r"failed to authenticate|oauth (?:session|token) (?:has )?expired|invalid api key|"
+    r"please run /login|not logged in|authentication_error|"
+    r"oauth token has been revoked|credit balance is too low",
+    re.I)
+
+
 def recognise(text: str, now: Optional[datetime] = None) -> Optional[UsageLimit]:
-    """A UsageLimit when the text of a refused call says the limit is used up."""
-    if not text or not _LIMIT.search(text):
+    """A UsageLimit when the text of a refused call says the limit is used
+    up, or that the sign-in failed (then with no reset time)."""
+    if not text:
         return None
-    return UsageLimit(text, reset_time(text, now))
+    if _LIMIT.search(text):
+        return UsageLimit(text, reset_time(text, now))
+    if _SIGN_IN.search(text):
+        return UsageLimit(text, None, sign_in=True)
+    return None
 
 
 def check(completed, now: Optional[datetime] = None) -> None:

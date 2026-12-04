@@ -71,12 +71,14 @@ import common  # noqa: E402
 SCHEMA = common.ROOT / "schemas" / "tasks.sql"
 NAME = "tasks.sqlite"
 
-# kind -> (slot, needs). The rest of the base and a full run screen the top
-# classes with the cheap model (tools/ai_screen.py), so they need AI too.
+# kind -> (slot, needs). A run that fetches needs no AI to start (the
+# owner, 2026-12-04, task 0148): without it the vacancies wait in "not
+# processed with AI" and the AI read is queued apart (pipeline.py
+# queue_ai_read), so only that read needs it.
 KINDS: Dict[str, tuple] = {
-    "collect": ("collect", ("ai",)),        # the agent's /top: fetch, rank, read the top
-    "rest": ("collect", ("ai",)),           # pipeline.py --rest
-    "pipeline": ("collect", ("ai",)),       # pipeline.py started by hand (--top or full)
+    "collect": ("collect", ()),             # pipeline.py --top: fetch, rank, read the top
+    "rest": ("collect", ()),                # pipeline.py --rest
+    "pipeline": ("collect", ()),            # pipeline.py started by hand (--top or full)
     "clean": ("collect", ()),               # tools/cleanup.py
     "linkedin": ("linkedin", ()),           # pipeline.py --linkedin
     "cv": ("documents", ("desktop", "ai")),  # tools/cv_tailor.py
@@ -86,12 +88,18 @@ KINDS: Dict[str, tuple] = {
     "links": ("collect", ()),               # pipeline.py --links: are the listed vacancies still open (tools/availability.py)
     "ai": ("collect", ("ai",)),             # pipeline.py --ai: what waits for the AI read (task 0078)
     "rescore": ("collect", ()),             # pipeline.py --rescore: the base rescored alone (task 0141)
+    "source": ("collect", ()),              # pipeline.py --source <name>: one source, after its repair (task 0148)
+    "repair": ("repair", ("ai",)),          # tools/source_repair.py: a broken source repaired by the agent (task 0148)
 }
+# Kinds queued once per source, not once per identity: {"source": <name>} in args.
+PER_SOURCE = ("source", "repair")
 ACTIVE = ("queued", "running")
 ENDED = ("done", "failed", "stopped", "skipped", "interrupted")
 ORIGINS = ("app", "agent", "terminal", "schedule", "auto")
 # The same rule as identity.PREFIX_RE (not imported: identity.py is heavy).
 PREFIX_RE = re.compile(r"^[a-z][a-z0-9]{2,9}$")
+# A source's name (config/sources.catalog.yaml).
+SOURCE_RE = re.compile(r"^[a-z0-9][a-z0-9_]{1,40}$")
 # Three missed beats of HEARTBEAT_SECONDS and one slow write.
 HEARTBEAT_SECONDS = 10
 STALE_AFTER_SECONDS = 45
@@ -243,11 +251,23 @@ def _insert(conn, kind, identity, *, origin, vacancy_id=None, title="", company=
     return task_id
 
 
-def same_active(conn, kind: str, identity: Optional[str], vacancy_id: Optional[str]) -> Optional[dict]:
-    row = conn.execute(
-        "SELECT id FROM tasks WHERE state IN ('queued', 'running') AND kind = ? AND identity IS ? "
-        "AND vacancy_id IS ? ORDER BY id LIMIT 1", (kind, identity, vacancy_id)).fetchone()
-    return get(conn, row[0]) if row else None
+def same_active(conn, kind: str, identity: Optional[str], vacancy_id: Optional[str],
+                args: Optional[dict] = None) -> Optional[dict]:
+    """The same task queued or going. A kind of PER_SOURCE is the same only
+    for the same source."""
+    rows = conn.execute(
+        "SELECT id, args FROM tasks WHERE state IN ('queued', 'running') AND kind = ? AND identity IS ? "
+        "AND vacancy_id IS ? ORDER BY id", (kind, identity, vacancy_id)).fetchall()
+    for row in rows:
+        if kind in PER_SOURCE:
+            try:
+                theirs = json.loads(row[1] or "{}").get("source")
+            except ValueError:
+                theirs = None
+            if theirs != (args or {}).get("source"):
+                continue
+        return get(conn, row[0])
+    return None
 
 
 def add(conn: sqlite3.Connection, kind: str, identity: Optional[str] = None, *,
@@ -257,8 +277,10 @@ def add(conn: sqlite3.Connection, kind: str, identity: Optional[str] = None, *,
     already queued or going, is not queued twice: {"added": False, "task": it}."""
     origin = origin or default_origin()
     _validate(kind, identity, origin)
+    if kind in PER_SOURCE and not SOURCE_RE.match(str((args or {}).get("source") or "")):
+        raise ValueError(f"a {kind} task names its source: {args!r}")
     with transaction(conn):
-        existing = same_active(conn, kind, identity, vacancy_id)
+        existing = same_active(conn, kind, identity, vacancy_id, args)
         if existing:
             return {"added": False, "task": existing}
         task_id = _insert(conn, kind, identity, origin=origin, vacancy_id=vacancy_id, title=title,

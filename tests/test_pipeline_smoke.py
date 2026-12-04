@@ -678,3 +678,53 @@ def test_a_run_that_leaves_vacancies_unread_queues_the_ai_check_and_the_ai_run_r
     result = pipeline.run_ai()
     assert result["waiting_for_ai"] == 0
     assert kb.load_vacancies()[vid]["computed"]["classification"] == script_class
+
+
+# --- one source, and the repairs (task 0148) -------------------------------------
+
+def test_one_source_is_fetched_and_processed_like_the_top_run(isolated_data_dir, monkeypatch):
+    seen = _quiet_top(monkeypatch)
+    record = {**_one_good_record()[0], "source": "arbeitnow"}
+    monkeypatch.setattr(pipeline, "FETCHERS", {"arbeitnow": fake_ok_source([record]),
+                                               "jobicy": lambda **_: pytest.fail("another source fetched")})
+    monkeypatch.setattr(pipeline, "load_sources_config", lambda: [{"name": "arbeitnow"}, {"name": "jobicy"}])
+    result = pipeline.run_source("arbeitnow", check_contracts=False)
+    assert result["new_vacancies"] == 1 and result["collected"].startswith("arbeitnow alone")
+    (vid,) = kb.load_vacancies()
+    assert vid in seen["described"], "what it brought is read as the top run reads it"
+    assert _listed_titles(result["selection_id"])
+
+
+def test_a_source_the_identity_does_not_fetch_is_said_and_nothing_loaded(isolated_data_dir, monkeypatch):
+    monkeypatch.setattr(pipeline, "load_sources_config", lambda: [{"name": "arbeitnow", "enabled": False}])
+    monkeypatch.setattr(pipeline, "_load", lambda: pytest.fail("the base loaded"))
+    assert pipeline.run_source("arbeitnow")["collected"].startswith("nothing")
+    with pytest.raises(SystemExit):
+        pipeline.run_source("linkedin")
+
+
+def test_a_broken_contract_queues_one_repair_per_source(isolated_data_dir):
+    import taskq
+
+    contracts = {"jobicy": {"status": "broken"}, "arbeitnow": {"status": "ok"},
+                 "himalayas": {"status": "broken"}, "remotive": {"status": "unreachable"}}
+    first = pipeline.queue_repairs(contracts)
+    again = pipeline.queue_repairs(contracts)
+    assert len(first) == 2 and again == first
+    with taskq.session() as conn:
+        made = [taskq.get(conn, i) for i in first]
+    assert [(t["kind"], t["args"]["source"], t["needs"]) for t in made] == [
+        ("repair", "jobicy", ["ai"]), ("repair", "himalayas", ["ai"])]
+
+
+def test_the_top_run_says_whether_the_template_moved_ahead(isolated_data_dir, monkeypatch):
+    import templates
+
+    monkeypatch.setattr(templates, "update_available", lambda prefix: {
+        "template": "dotnet", "from": 3, "to": 4, "entries": [{"title": "Go added to the stack", "lines": []}]})
+    note = pipeline.check_template()
+    assert "dotnet moved ahead: v3 -> v4 (Go added to the stack)" in note and "templates.py update" in note
+    monkeypatch.setattr(templates, "update_available", lambda prefix: None)
+    assert pipeline.check_template() == "no updates"
+    monkeypatch.setattr(templates, "update_available", lambda prefix: 1 / 0)
+    assert pipeline.check_template().startswith("not checked")

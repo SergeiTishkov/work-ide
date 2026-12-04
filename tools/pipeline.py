@@ -48,7 +48,7 @@ import time
 import traceback
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Optional
+from typing import List, Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import common  # noqa: E402
@@ -358,10 +358,17 @@ def _stats_note(stats) -> str:
                      if isinstance(v, (int, float, str)))
 
 
-# The usage limit that stopped this run's AI work (task 0057): the run goes
-# on without AI and exits with ai_limit.EXIT_CODE, so the task queue runs
-# it again after the reset; the answers given are kept and not asked again.
+# The AI unavailable for this run (task 0057; a failed sign-in too since
+# task 0148): the usage limit or a sign-in that failed. The run goes on
+# without the AI; what it did not read waits in "not processed with AI"
+# and the AI read is queued (queue_ai_read), held by the queue until the AI
+# answers again. Only the AI read itself (--ai) exits with
+# ai_limit.EXIT_CODE, so the queue puts it back; a run that fetched ends
+# done, and its fetch is not repeated (the owner, 2026-12-04). The answers
+# given are kept and not asked again.
 AI_LIMIT: Optional[ai_limit.UsageLimit] = None
+# True for `--ai`: the run that is the AI read (main).
+AI_READ_RUN = False
 
 
 def ai_check_stage(vacancies: dict, state: dict, limit: Optional[int] = None,
@@ -520,15 +527,18 @@ def queue_ai_read(vacancies: dict, state: dict) -> Optional[int]:
     — the AI check is queued as a task of its own (`pipeline.py --ai`), so
     the task service reads them without waiting for the next collection
     (task 0078: on 2026-10-22 unread vacancies sat in the top with nothing
-    to say so). Not at the usage limit: the queue runs this run again after
-    the reset. Returns the queued task's id."""
+    to say so). With the AI unavailable (AI_LIMIT) too: the queue holds the
+    read until the AI answers again (task 0148). Not for the AI read itself:
+    the queue puts that one back. Returns the queued task's id."""
     waiting = unscreened_count(vacancies)
     state.setdefault("last_ai_screen", {})["waiting"] = waiting
     if not waiting:
         return None
     if AI_LIMIT is not None:
-        progress.log(f"-- {waiting} vacancies wait for the AI read, after the usage limit's reset")
-        return None
+        ai_limit.record(AI_LIMIT)   # the read waits for the AI, whoever runs it next
+        if AI_READ_RUN:
+            progress.log(f"-- {waiting} vacancies wait for the AI read, when the AI answers again")
+            return None
     try:
         with taskq.session() as conn:
             added = taskq.add(conn, "ai", common.ACTIVE_IDENTITY, origin="auto")
@@ -591,6 +601,28 @@ def check_source_contracts(names: list) -> dict:
                          + (f" - {result['detail'][:200]}" if result.get("detail") else ""))
         st.note = ", ".join(f"{n} {r['status']}" for n, r in results.items()) or "none to check"
     return results
+
+
+def queue_repairs(contracts: dict) -> List[int]:
+    """A repair task for every source whose contract is broken (the owner,
+    2026-12-04, task 0148): tools/source_repair.py gives it up to three
+    /source-doctor sessions and collects it once it works, or leaves a
+    ticket in triage. Queued once per source; a failure to reach the queue
+    is said, never fatal. Returns the ids of the repair tasks."""
+    broken = [name for name, result in contracts.items() if result.get("status") == "broken"]
+    ids = []
+    for name in broken:
+        try:
+            with taskq.session() as conn:
+                added = taskq.add(conn, "repair", common.ACTIVE_IDENTITY, origin="auto", title=name,
+                                  args={"source": name})
+        except (sqlite3.Error, OSError, ValueError) as exc:
+            progress.log(f"!! {name}: the repair could not be queued: {type(exc).__name__}: {exc}")
+            continue
+        ids.append(added["task"]["id"])
+        progress.log(f"   {name}: the repair is " + (f"queued as task #{added['task']['id']}" if added["added"]
+                                                     else f"already queued (task #{added['task']['id']})"))
+    return ids
 
 
 def fetched_sources(sources_cfg: list, criteria: dict) -> list:
@@ -699,6 +731,7 @@ def run_pipeline(include_manual_placeholder_note: bool = True,
     enabled = fetched_sources(sources_cfg, criteria)
     contracts = (check_source_contracts([s.get("name") for s in enabled])
                  if check_contracts else {})
+    queue_repairs(contracts)
     names = [s.get("name") for s in enabled]
     days = linkedin_window(state, vacancies)
     covered_before = linkedin_covered_to(state)
@@ -767,9 +800,11 @@ def run_top(check_contracts: bool = False) -> dict:
     profile = score.load_profile()
     vacancies, prev_companies, state = _load()
 
+    template = check_template()
     enabled = [s for s in fetched_sources(sources_cfg, criteria) if s.get("name") != "linkedin"]
     names = [s.get("name") for s in enabled]
     contracts = check_source_contracts(names) if check_contracts else {}
+    queue_repairs(contracts)
     with progress.stage(f"fetch {len(enabled)} sources (LinkedIn apart)") as st:
         progress.log("   " + ", ".join(names))
         counts = fetch_sources(enabled, vacancies, state, criteria, profile, contracts)
@@ -795,7 +830,32 @@ def run_top(check_contracts: bool = False) -> dict:
         "selection_id": selection_id,
         "collected": collected_text(state, None, linkedin_apart=True),
         "source_contracts": {name: r["status"] for name, r in contracts.items()},
+        "template": template,
     }
+
+
+def check_template() -> str:
+    """Has the identity's template moved ahead (tools/templates.py)? Said in
+    the log and the result; the update is the person's decision
+    (`templates.py update`), so a run never applies it. Until 2026-12-04
+    the agent's /top session checked it (task 0148). Never raises."""
+    import templates
+
+    prefix = common.ACTIVE_IDENTITY
+    with progress.stage("check the identity's template") as st:
+        try:
+            info = templates.update_available(prefix)
+        except Exception as exc:  # noqa: BLE001 — a template the check cannot read must not stop the run
+            st.note = f"not checked: {type(exc).__name__}: {exc}"
+            return st.note
+        if not info:
+            st.note = "no updates"
+            return st.note
+        titles = "; ".join(entry["title"] for entry in info["entries"][:5])
+        st.note = (f"{info['template']} moved ahead: v{info['from']} -> v{info['to']}"
+                   + (f" ({titles})" if titles else "")
+                   + f"; update: python tools/templates.py update --identity {prefix}")
+        return st.note
 
 
 def process_top(vacancies: dict, prev_companies: dict, state: dict, criteria: dict,
@@ -966,6 +1026,38 @@ def merge_linkedin(staged: dict) -> dict:
             "collected": collected_text(state, days)}
 
 
+def run_source(name: str, check_contracts: bool = True) -> dict:
+    """One source fetched and processed as the top run processes what it
+    brought (process_top): its contract, its fetch, the remote check, the AI
+    read, links, application channels and company facts. For a source
+    repaired after a collection (tools/source_repair.py, task 0148), so its
+    vacancies are not left until the next collection. A "rebuild"
+    selection, as LinkedIn's merge: the baseline of what is fresh stays the
+    top run's."""
+    if name == "linkedin":
+        raise SystemExit("LinkedIn has its own run: pipeline.py --linkedin")
+    sources_cfg = load_sources_config()
+    criteria = score.load_criteria()
+    profile = score.load_profile()
+    chosen = [s for s in fetched_sources(sources_cfg, criteria) if s.get("name") == name]
+    if not chosen:
+        progress.log(f"-- {name}: not a source this identity fetches (disabled, closed or unknown)")
+        return {"new_vacancies": 0, "collected": f"nothing: {name} is not a source this identity fetches"}
+    vacancies, prev_companies, state = _load()
+    contracts = check_source_contracts([name]) if check_contracts else {}
+    with progress.stage(f"fetch {name}") as st:
+        counts = fetch_sources(chosen, vacancies, state, criteria, profile, contracts)
+        st.note = (f"{progress.number(counts['fetched'])} records, "
+                   f"{progress.number(counts['new'])} new")
+    companies = process_top(vacancies, prev_companies, state, criteria, profile, counts["touched"])
+    selection_id = _save_and_select(vacancies, companies, state, "rebuild")
+    return {"new_vacancies": counts["new"], "updated_vacancies": counts["updated"],
+            "total_in_kb": len(vacancies), "selection_id": selection_id,
+            "waiting_for_ai": unscreened_count(vacancies),
+            "collected": f"{name} alone: its whole current feed",
+            "source_contracts": {n: r["status"] for n, r in contracts.items()}}
+
+
 def run_rest() -> dict:
     """What the top run left: the full tail (finalize) — the whole
     base rescored, every link, the pages of the top classes
@@ -1128,13 +1220,15 @@ def _run_mode(args, staged: Optional[dict]) -> dict:
         return run_rest()
     if args.rescore:
         return run_rescore()
+    if args.source:
+        return run_source(args.source, check_contracts=not args.skip_contracts)
     return run_pipeline(check_contracts=not args.skip_contracts)
 
 
 def main() -> None:
     import identity as identity_mod
 
-    global AI_LIMIT
+    global AI_LIMIT, AI_READ_RUN
     AI_LIMIT = None
 
     parser = argparse.ArgumentParser(description="The full Work IDE research cycle")
@@ -1156,6 +1250,9 @@ def main() -> None:
                       help="only the AI check of what waits for it (see run_ai)")
     mode.add_argument("--rescore", action="store_true",
                       help="only the whole base rescored under the current criteria (see run_rescore)")
+    mode.add_argument("--source", metavar="NAME",
+                      help="one source fetched and processed as the top run processes what it "
+                           "brought (see run_source, task 0148)")
     parser.add_argument("--staged", action="store_true",
                         help="with --linkedin: merge the fetch an earlier LinkedIn run kept and did "
                              "not merge, without fetching again (task 0135)")
@@ -1178,6 +1275,7 @@ def main() -> None:
         parser.error("--since goes with --reread")
     if args.since and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", args.since):
         parser.error("--since is a date, YYYY-MM-DD")
+    AI_READ_RUN = bool(args.ai)
     prefix = identity_mod.activate_or_exit(args.identity)
     if identity_mod.skip_if_inactive(prefix):
         return
@@ -1189,7 +1287,7 @@ def main() -> None:
     started = time.monotonic()
     mode_name = ("top" if args.top else "rest" if args.rest else "linkedin" if args.linkedin
                  else "links" if args.links else "ai" if args.ai else "rescore" if args.rescore
-                 else "full")
+                 else "source" if args.source else "full")
     # The queue task it runs under, on the first line: the worker follows the
     # logs of its own task only, and fails a task whose log stops short of
     # "pipeline finished" (tools/taskd.py, task 0088).
@@ -1198,9 +1296,10 @@ def main() -> None:
     progress.log(f"pipeline ({mode_name}) for '{common.ACTIVE_IDENTITY}' started{tag}; log: {log_path}")
     # Listed in the task queue like any other task (tools/taskq.py), whoever
     # started it; under the queue's worker it is that task already.
-    kind = mode_name if mode_name in ("rest", "linkedin", "links", "ai", "rescore") else "pipeline"
+    kind = mode_name if mode_name in ("rest", "linkedin", "links", "ai", "rescore", "source") else "pipeline"
     with taskq.Registered(kind, common.ACTIVE_IDENTITY, log_path=log_path,
-                          args={"mode": mode_name} if kind == "pipeline" else None):
+                          args={"mode": mode_name} if kind == "pipeline"
+                          else {"source": args.source} if kind == "source" else None):
         try:
             staged = None
             if args.linkedin:
@@ -1233,9 +1332,13 @@ def main() -> None:
         finally:
             if AI_LIMIT is not None:
                 ai_limit.record(AI_LIMIT)
-                # the line the task queue looks for (tools/taskd.py)
-                progress.log(f"!! {ai_limit.mark(AI_LIMIT)}; the AI work of this run stopped there, "
-                             f"the rest ran without it")
+                if AI_READ_RUN:
+                    # the line the task queue looks for (tools/taskd.py): it puts the read back
+                    progress.log(f"!! {ai_limit.mark(AI_LIMIT)}; the AI work of this run stopped there")
+                else:
+                    progress.log(f"!! the AI is not available ({AI_LIMIT.text[:200]}; until "
+                                 f"{AI_LIMIT.when()}): the AI work of this run stopped there, the "
+                                 f"rest ran without it; the AI read waits for the AI")
             progress.log(f"pipeline finished in {progress.duration(time.monotonic() - started)}")
             progress.close_log()
         print("Pipeline finished:")
@@ -1261,11 +1364,14 @@ def main() -> None:
             print(f"  pending feedback: {pending['bugged']} wrong picks, "
                   f"{pending['rejected']} not for me — review with /feedback "
                   f"(python tools/feedback.py --identity {common.ACTIVE_IDENTITY} collect)")
-        if AI_LIMIT is not None:
+        if AI_LIMIT is not None and AI_READ_RUN:
             print(f"  {ai_limit.mark(AI_LIMIT)}")
-            print(f"  the AI check stopped at the limit; run again after the reset: "
+            print(f"  the AI check stopped; run again when the AI answers: "
                   f"the answers given are kept")
             sys.exit(ai_limit.EXIT_CODE)
+        if AI_LIMIT is not None:
+            print(f"  the AI is not available (until {AI_LIMIT.when()}): what this run did not read "
+                  f"waits in \"not processed with AI\"; the AI read is queued and waits for it")
         if args.ai and result.get("waiting_for_ai"):
             # A failure the task list shows; the next run reads them again.
             sys.exit(1)

@@ -597,10 +597,10 @@ def test_the_model_runs_without_tools_and_with_the_schema(tmp_path):
 
 def test_a_model_error_is_reported(tmp_path):
     def run(command, **kwargs):
-        answer = {"type": "result", "is_error": True, "result": "Not logged in"}
+        answer = {"type": "result", "is_error": True, "result": "API Error: 529 Overloaded"}
         return subprocess.CompletedProcess(command, 1, stdout=json.dumps(answer), stderr="")
 
-    with pytest.raises(cv_tailor.TailorError, match="Not logged in"):
+    with pytest.raises(cv_tailor.TailorError, match="529 Overloaded"):
         cv_tailor.call_model("m", model="opus", workdir=tmp_path, run=run)
 
 

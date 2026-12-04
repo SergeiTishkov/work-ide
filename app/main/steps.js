@@ -1,9 +1,10 @@
 'use strict';
 // The steps of a collection, read from its log as it comes (the owner,
-// 2026-10-13: "a collection split into tasks"). A collection is the agent's
-// /run, and its log holds both the agent's commands ("> Bash: ...") and the
-// pipeline's own lines ("  | [04:14:11] >> fetch 19 sources ...", followed
-// by the queue's worker, tools/taskd.py). The steps:
+// 2026-10-13: "a collection split into tasks"). A collection's top is the
+// pipeline alone since 2026-12-04 (task 0148); an agent's /run, started by
+// hand, logs both the agent's commands ("> Bash: ...") and the pipeline's
+// own lines ("  | [04:14:11] >> fetch 19 sources ...", followed by the
+// queue's worker, tools/taskd.py). The steps:
 //
 //   prepare      the agent: the identity, the template, the source contracts
 //   <stage>      each stage of tools/pipeline.py, as tools/progress.py logs
@@ -11,16 +12,15 @@
 //                "!! name - failed after ..." fails it; an indented line in
 //                between is its progress ("linkedin pairs: 36/168 ...")
 //   checklist    the agent reads the candidates (RUNBOOK step 5)
-//   summary      after the fast cycle (`pipeline.py --top`, /top): the
-//                agent's summary, in place of the checklist
+//   summary      after the fast cycle run by an agent (`/top` by hand):
+//                the agent's summary, in place of the checklist
 //
 // The agent's step "reputation" went on 2026-10-17: a lookup is the
 // vacancy's "Collect reputation" button, a task of the queue
 // (tools/reputation_lookup.py).
 //
-// The rest of the base and LinkedIn's run (the queue's rest and linkedin
-// tasks) are the pipeline alone:
-// no agent steps.
+// A collection's top, the rest of the base and LinkedIn's run (the queue's
+// collect, rest and linkedin tasks) are the pipeline alone: no agent steps.
 //
 // The CVs and cover letters after it are a task of their own
 // (tools/cv_batch.py).
@@ -58,21 +58,25 @@ const STAGE_KEYS = [
   [/^save the knowledge base/, 'save'],
   [/^record the selection/, 'selection'],
   [/^check source contracts/, 'contracts'],
+  [/^check the identity's template/, 'template'],
 ];
 
 // The stages each kind of task goes through, in order, as tools/pipeline.py
-// runs them: run_top for a collection (the agent's /top), run_rest,
-// fetch_linkedin_apart and merge_linkedin. A key may come more than once.
+// runs them: run_top for a collection, run_rest, fetch_linkedin_apart and
+// merge_linkedin. A key may come more than once.
 const OUTLINES = {
-  collect: ['prepare', 'load', 'contracts', 'fetch', 'rescore_top', 'remote_check', 'rescore_top',
+  collect: ['load', 'template', 'contracts', 'fetch', 'rescore_top', 'remote_check', 'rescore_top',
     'ai_brief', 'ai_check', 'rescore_top', 'duplicates', 'links', 'companies', 'channels', 'wikidata',
-    'rescore_top', 'save', 'selection', 'summary'],
+    'rescore_top', 'save', 'selection'],
   rest: ['load', 'rescore', 'duplicates', 'links', 'companies', 'descriptions', 'rescore', 'ai_brief',
     'ai_check', 'rescore_top', 'channels', 'wikidata', 'rescore', 'save', 'selection'],
   linkedin: ['fetch', 'wait_base', 'load', 'merge_linkedin', 'save', 'selection'],
   links: ['load', 'links', 'save', 'selection'],
   ai: ['load', 'ai_brief', 'ai_check', 'rescore_top', 'save', 'selection'],
   rescore: ['load', 'rescore', 'duplicates', 'save', 'selection'],   // task 0141
+  // one source after its repair (pipeline.py run_source, task 0148)
+  source: ['load', 'contracts', 'fetch', 'rescore_top', 'remote_check', 'rescore_top', 'ai_brief', 'ai_check',
+    'rescore_top', 'duplicates', 'links', 'companies', 'channels', 'wikidata', 'rescore_top', 'save', 'selection'],
 };
 
 function stageKey(name) {

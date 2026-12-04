@@ -65,19 +65,28 @@ app does. The commands below are what the tasks run.
 Three shorter modes split the same work (docs/ARCHITECTURE.md, "The top
 vacancies first", "LinkedIn beside the other sources"): `--top` does the top
 classes of every source but LinkedIn in about half an hour to an hour
-("Collect" in the app and `taskq.py collect <p>` queue it through `/top`);
+("Collect" in the app and `taskq.py collect <p>` queue it; the worker runs
+it itself, no agent session, task 0148);
 `--linkedin` is LinkedIn alone, a task beside it in a slot of its own: it
 fetches for hours without holding the base, then waits for the base and
 merges; `--rest` does the whole base afterwards (queued after both, in the
 same collection). Without a flag the command is the full cycle, LinkedIn
 included.
 
-At the AI usage limit the run stops its AI work at the first refusal, makes
-the rest without it, and exits with code 75 and the line `AI usage limit
-reached; resets at <time>` (docs/ARCHITECTURE.md, "The AI usage limit").
-In the queue the task waits for the reset and runs again by itself; say in
-the summary what the AI check did not read. Do not start it again by hand
-before the reset: every call is refused until then.
+At the AI usage limit, or with the AI's sign-in failed, the run stops its
+AI work at the first refusal and makes the rest without it
+(docs/ARCHITECTURE.md, "The AI usage limit", "A collection runs without
+the AI"). A run that fetches ends done and queues an `ai` task for what it
+did not read; the vacancies show as not processed by the AI until it runs.
+The `ai` task itself exits with code 75 and the line `AI usage limit
+reached; resets at <time>`, and the queue holds it until the AI answers;
+say in the summary what the AI check did not read. Do not start it again
+by hand before then: every call is refused until then.
+
+A source whose live contract fails is still fetched, and gets a `repair`
+task: up to 3 `/source-doctor` sessions; repaired, the source is collected
+alone (`pipeline.py --source <name>`) with a CV/CL batch after it; not
+repaired, a ticket in `tasks/1-triage`.
 
 An identity turned off (the app's Menu → Identities, or `python
 tools/identity.py set-active --identity <p> off`) is not collected: every mode

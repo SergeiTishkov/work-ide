@@ -69,18 +69,22 @@ test('the stages still to come are listed from the outline, and a stage passed o
 });
 
 test('a stage that comes more than once is matched in order', () => {
-  const steps = new StepTracker({ outline: OUTLINES.collect });
-  steps.feed('> Bash: python tools/pipeline.py --identity sharp --top --skip-contracts');
+  // a collection's top is the pipeline alone (task 0148)
+  const steps = new StepTracker({ agent: false, outline: OUTLINES.collect });
   steps.feed('  | [04:14:11] >> load the knowledge base');
   steps.feed('  | [04:14:12] ok load the knowledge base - 1 s');
+  steps.feed("  | [04:14:12] >> check the identity's template");
+  steps.feed("  | [04:14:12] ok check the identity's template - 0 s (no updates)");
   steps.feed('  | [04:14:13] >> fetch 19 sources (LinkedIn apart)');
   steps.feed('  | [04:20:00] ok fetch 19 sources (LinkedIn apart) - 5:47');
   steps.feed('  | [04:20:01] >> rescore the top (900 vacancies)');
   steps.feed('  | [04:20:05] ok rescore the top (900 vacancies) - 4 s');
   const pending = steps.steps().filter((s) => s.state === 'pending').map((s) => s.key);
   assert.deepEqual(pending.slice(0, 3), ['remote_check', 'rescore_top', 'ai_brief']);
-  assert.equal(pending[pending.length - 1], 'summary');
+  assert.equal(pending[pending.length - 1], 'selection');
   assert.ok(!pending.includes('contracts'), 'skipped: --skip-contracts');
+  assert.deepEqual(steps.steps().slice(0, 3).map((s) => [s.key, s.state]),
+    [['load', 'done'], ['template', 'done'], ['fetch', 'done']]);
 });
 
 test('a task that failed fails the step it was in', () => {

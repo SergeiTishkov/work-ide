@@ -1409,10 +1409,12 @@ looking finished with an error count.
 - **The stage stops and keeps what it did.** `ai_screen` sends no call after
   the first refusal (the calls already in flight finish), saves the
   answers given, and raises with its stats. The pipeline goes on without
-  AI: links, channels and the selection are made, and it exits with
-  `ai_limit.EXIT_CODE` (75) and the line `AI usage limit reached; resets at
-  <time>`. Run again after the reset, the screen asks only what was not
-  answered. `cv_tailor`, `cover_letter` and `reputation_lookup` exit 75; a
+  AI: links, channels and the selection are made. A run that fetches (the
+  top, the rest, LinkedIn, the full cycle) then ends done and queues an
+  `ai` task for what it did not read; only that read, the `ai` task,
+  exits with `ai_limit.EXIT_CODE` (75) and the line `AI usage limit
+  reached; resets at <time>` (task 0148, below). Run again after the reset,
+  the screen asks only what was not answered. `cv_tailor`, `cover_letter` and `reputation_lookup` exit 75; a
   CV/CL batch stops before its next document.
 - **The queue waits.** A tool that meets the limit records it in the queue
   (`taskq.block_ai`), and so does a worker whose task exited 75 or printed
@@ -1423,6 +1425,44 @@ looking finished with an error count.
   the new reset. A refusal with no reset time is checked again after 8
   hours (the owner, 2026-10-21). Until the check has answered, a task is
   not started only to meet the limit an hour into a run.
+
+### A collection runs without the AI; a broken source is repaired the same day (2026-12-04)
+
+The owner, 2026-12-04 (task 0148). The 01:00 collection of that night
+failed before any fetch: its first task was an agent session, `claude -p
+"/top sharp"`, and it ended with "Failed to authenticate: OAuth session
+expired and could not be refreshed". The rest, the links and the CV/CL
+batches after it were skipped; only LinkedIn, a Python run, went on. The
+owner expects a collection to run with no AI at all, its vacancies shown
+as not processed by the AI, and the AI to read them when it is back.
+
+- **Python drives the collection, the AI is called inside it.** The
+  `collect` task runs `pipeline.py --top` itself, as `rest` and `linkedin`
+  did; none of the three needs the AI to start (`taskq.KINDS`). The steps
+  the session did are scripts: the template check is
+  `templates.update_available` (the identity's copy against the
+  repository's, by version), named in the log and the result, never
+  applied; the live contracts are `check_source_contracts`, as before.
+- **The AI not available is one state.** A failed sign-in (`ai_limit`
+  `_SIGN_IN`: "failed to authenticate", an expired OAuth session, "please
+  run /login" and the like) is recognised like the usage limit, with no
+  reset time, so the queue holds the `ai` kinds and checks again after
+  `PROBE_RETRY`. A run that fetches stops its AI work at the first refusal,
+  makes the rest, ends done and queues an `ai` task for the vacancies it
+  did not read; that task waits for the AI.
+- **A broken source is repaired in a loop.** The top run (and the full
+  cycle) queue a `repair` task per broken source (`pipeline.queue_repairs`,
+  one per source: `taskq.PER_SOURCE`). `tools/source_repair.py` runs up to
+  three `/source-doctor <source>` sessions, the contract checked after
+  each, every session told how the ones before it ended. Repaired: a
+  `source` task collects that source alone (`pipeline.py --source <name>`,
+  the top run's processing of its whole current feed) and a CV/CL batch
+  follows, so a week of its vacancies does not wait for the next
+  collection. Not repaired, or blocked (refuses anonymous requests): a
+  ticket in `tasks/1-triage` (`source-<name>-not-repaired`), or a dated
+  comment on the one still open, committed alone. Unreachable: nothing to
+  repair, the next collection checks again. A broken source is still
+  fetched as its fetcher stands meanwhile.
 
 ### Reputation on request, not in every collection (2026-10-17)
 
@@ -1660,6 +1700,16 @@ Summary, Technologies, projects, jobs), so it serves as the layout too, and
 the person keeps one document instead of two in step. The common CV was
 removed from the profile and the documents folder, so nothing reads it by
 mistake.
+
+### The collection's top as an agent session (2026-10-21 to 2026-12-04)
+
+The `collect` task ran `claude -p "/top <p>"`: the agent checked the
+template, the contracts and repaired a broken source before it ran
+`pipeline.py --top --skip-contracts` itself. On 2026-12-04 the session's
+sign-in had expired and the whole collection but LinkedIn was skipped
+with no vacancy fetched. Replaced by the worker running the pipeline
+directly, the template check by script and the repair as a task of its own
+(task 0148, "A collection runs without the AI").
 
 ### rapidfuzz / feedparser / beautifulsoup4 as dependencies
 Considered for fuzzy string comparison, RSS parsing and HTML cleaning

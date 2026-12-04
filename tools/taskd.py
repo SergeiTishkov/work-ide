@@ -167,16 +167,14 @@ def last_json(lines: Sequence[str]) -> Optional[dict]:
 
 class Command:
     """How one task runs: the command line, how its lines read in the log,
-    whether it follows the pipeline's own log, how it is stopped, what it
-    adds to the environment."""
+    how it is stopped, what it adds to the environment."""
 
     def __init__(self, argv: List[str], *, map_line: Callable[[str], Optional[str]] = lambda s: s,
-                 follow_dir: Optional[Path] = None, graceful_stop: Optional[Callable[[], None]] = None,
+                 graceful_stop: Optional[Callable[[], None]] = None,
                  result_json: bool = False, env: Optional[Dict[str, str]] = None) -> None:
         self.argv = argv
         self.env = env or {}
         self.map_line = map_line
-        self.follow_dir = follow_dir
         self.graceful_stop = graceful_stop
         self.result_json = result_json
 
@@ -195,70 +193,30 @@ def _vacancy(task: dict) -> str:
     return vacancy
 
 
-# The agent's session of a collection runs the pipeline as one foreground
-# command, an hour and more (task 0088). Claude Code moves a command past its
-# timeout (2 minutes unless asked) into the background, and a background
-# command of `claude -p` has a time limit of its own; on 2026-10-22 the
-# session ended its turn 28 s after starting the pipeline, and the pipeline
-# died with it. Documented settings (code.claude.com/docs/en/env-vars):
-# no background tasks, and a Bash timeout of 3 hours.
+# An agent session the queue starts (a source's repair, tools/source_repair.py)
+# runs long commands in the foreground (task 0088). Claude Code moves a
+# command past its timeout (2 minutes unless asked) into the background, and
+# a background command of `claude -p` has a time limit of its own; on
+# 2026-10-22 a collection's session ended its turn 28 s after starting the
+# pipeline, and the pipeline died with it. Documented settings
+# (code.claude.com/docs/en/env-vars): no background tasks, and a Bash
+# timeout of 3 hours.
 AGENT_ENV = {
     "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1",
     "BASH_DEFAULT_TIMEOUT_MS": str(3 * 3600 * 1000),
     "BASH_MAX_TIMEOUT_MS": str(3 * 3600 * 1000),
 }
 
-# The pipeline's first and last lines (tools/pipeline.py).
-PIPELINE_TASK_RE = re.compile(r"\(queue task (\d+)\)")
-PIPELINE_FINISHED = "pipeline finished in"
-
-
-def pipeline_task(first_line: str) -> Optional[int]:
-    """The queue task a pipeline log belongs to, from its first line."""
-    found = PIPELINE_TASK_RE.search(first_line or "")
-    return int(found.group(1)) if found else None
-
-
-def cut_off_pipeline(runs_dir: Path, task_id: int, since: float) -> Optional[str]:
-    """The last line of a pipeline log of this task that never says
-    "pipeline finished": the session ended and its pipeline died with it
-    (task 0088). None when every log of the task finished, or there is none
-    (an inactive identity starts no pipeline)."""
-    try:
-        files = sorted(runs_dir.glob("pipeline_*.log"))
-    except OSError:
-        return None
-    for path in files:
-        try:
-            if path.stat().st_mtime < since - 1:
-                continue
-            lines = [line for line in path.read_text(encoding="utf-8", errors="replace").splitlines()
-                     if line.strip()]
-        except OSError:
-            continue
-        if not lines or pipeline_task(lines[0]) != task_id:
-            continue
-        if not any(PIPELINE_FINISHED in line for line in lines):
-            return lines[-1].strip()
-    return None
-
-
 def command(task: dict, *, python: Optional[str] = None, claude: Optional[str] = None) -> Command:
     """The command for a task, refused when its fields do not fit."""
     python = python or python_executable()
     kind, args = task["kind"], task.get("args") or {}
     tool = lambda name: str(Path("tools") / name)  # noqa: E731
-    if kind == "collect":
-        prefix = _identity(task)
-        claude = claude or claude_executable()
-        if not claude:
-            raise RuntimeError("the `claude` command was not found (Claude Code CLI)")
-        return Command([claude, "-p", f"/top {prefix}", "--output-format", "stream-json", "--verbose",
-                        "--allowedTools", ",".join(ALLOWED_TOOLS)],
-                       map_line=describe_event, follow_dir=common.identity_data_dir(prefix) / "runs",
-                       env=AGENT_ENV)
-    if kind in ("rest", "linkedin", "pipeline", "ai", "rescore"):
-        mode = {"rest": ["--rest"], "linkedin": ["--linkedin"], "ai": ["--ai"],
+    # A collection's top is the pipeline itself since 2026-12-04 (task 0148):
+    # until then a `claude -p "/top <p>"` session ran it, and an expired
+    # sign-in stopped the whole collection before anything was fetched.
+    if kind in ("collect", "rest", "linkedin", "pipeline", "ai", "rescore"):
+        mode = {"collect": ["--top"], "rest": ["--rest"], "linkedin": ["--linkedin"], "ai": ["--ai"],
                 "rescore": ["--rescore"]}.get(kind)
         if mode is None:
             mode = ["--top"] if args.get("mode") == "top" else []
@@ -274,6 +232,14 @@ def command(task: dict, *, python: Optional[str] = None, claude: Optional[str] =
                     raise ValueError(f"since is a date, YYYY-MM-DD: {since!r}")
                 mode = [*mode, "--since", since]
         return Command([python, tool("pipeline.py"), "--identity", _identity(task), *mode], map_line=pipeline_line)
+    if kind in ("source", "repair"):
+        source = str(args.get("source") or "")
+        if not taskq.SOURCE_RE.match(source):
+            raise ValueError(f"not a source's name: {source!r}")
+        if kind == "source":
+            return Command([python, tool("pipeline.py"), "--identity", _identity(task), "--source", source],
+                           map_line=pipeline_line)
+        return Command([python, tool("source_repair.py"), "--identity", _identity(task), "--source", source])
     if kind == "clean":
         argv = [python, tool("cleanup.py"), "--identity", _identity(task), "--json"]
         for name, values in taskq.clean_filters(args).items():
@@ -347,8 +313,6 @@ class Process:
         self.pid = self.proc.pid
         self._threads = [threading.Thread(target=self._read, args=(self.proc.stdout, True), daemon=True),
                          threading.Thread(target=self._read, args=(self.proc.stderr, False), daemon=True)]
-        if cmd.follow_dir is not None:
-            self._threads.append(threading.Thread(target=self._follow, daemon=True))
         for thread in self._threads:
             thread.start()
 
@@ -375,68 +339,6 @@ class Process:
             else:
                 self._emit(pipeline_line(line))
         stream.close()
-
-    def _follow(self) -> None:
-        """The pipeline's own log, while the agent runs it: the agent sees a
-        command's output only when it ends, an hour later. Only the logs of
-        this task: a LinkedIn run beside it writes to the same folder (task
-        0088)."""
-        offsets: Dict[Path, int] = {}
-        rest: Dict[Path, str] = {}
-        others: set = set()
-        while True:
-            alive = self.proc.poll() is None
-            try:
-                files = sorted(self.cmd.follow_dir.glob("pipeline_*.log"))
-            except OSError:
-                files = []
-            for path in files:
-                if path in others:
-                    continue
-                try:
-                    stat = path.stat()
-                except OSError:
-                    continue
-                if path not in offsets:
-                    if stat.st_mtime < self.started - 1:
-                        continue
-                    first = self._first_line(path)
-                    if first is None:
-                        continue                    # not written yet: the next round
-                    if pipeline_task(first) != self.task["id"]:
-                        others.add(path)
-                        continue
-                    offsets[path] = 0
-                if stat.st_size <= offsets[path]:
-                    continue
-                with path.open("rb") as fh:
-                    fh.seek(offsets[path])
-                    chunk = fh.read()
-                offsets[path] += len(chunk)
-                parts = (rest.get(path, "") + chunk.decode("utf-8", errors="replace")).split("\n")
-                rest[path] = parts.pop()
-                for part in parts:
-                    if part.strip():
-                        self._seen(part)
-                        self._emit(f"  | {part.rstrip()}")
-            if not alive:
-                return
-            time.sleep(1)
-
-    @staticmethod
-    def _first_line(path: Path) -> Optional[str]:
-        try:
-            with path.open("rb") as fh:
-                head = fh.readline()
-        except OSError:
-            return None
-        return head.decode("utf-8", errors="replace") if head.endswith(b"\n") else None
-
-    def cut_off(self) -> Optional[str]:
-        """cut_off_pipeline for a session that runs the pipeline."""
-        if self.cmd.follow_dir is None:
-            return None
-        return cut_off_pipeline(self.cmd.follow_dir, self.task["id"], self.started)
 
     def poll(self) -> Optional[int]:
         code = self.proc.poll()
@@ -550,7 +452,8 @@ def probe_ai(claude: Optional[str] = None, run=subprocess.run, timeout: int = 18
         answer = None
     if isinstance(answer, dict) and not answer.get("is_error"):
         return True, "claude answers"
-    if ai_limit.recognise(text):
+    found = ai_limit.recognise(text)
+    if found is not None and not found.sign_in:
         return True, "claude answers (usage limit now)"
     return False, f"claude did not answer: {text.strip()[:300]}"
 
@@ -579,6 +482,8 @@ def probe_limit(claude: Optional[str] = None, run=subprocess.run, timeout: int =
     try:
         ai_limit.check(done)
     except ai_limit.UsageLimit as limit:
+        if limit.sign_in:   # no reset comes by itself: looked at again later (task 0148)
+            return False, taskq.now() + PROBE_RETRY, f"the sign-in failed: {limit.text}"
         return True, limit.resets_at, limit.text
     try:
         answer = json.loads(done.stdout or "")
@@ -731,17 +636,6 @@ class Worker:
             taskq.requeue(conn, task_id, why)
             self.say(f"#{task_id}: the AI usage limit; queued again until {until.isoformat(timespec='minutes')}")
             return
-        cut = handle.cut_off() if state == "done" and hasattr(handle, "cut_off") else None
-        if cut is not None and task is not None:
-            # The session ended its turn while its pipeline ran, and the
-            # pipeline died with it (2026-10-22, task 10): nothing was saved.
-            why = f"the session ended before its pipeline; the pipeline's log stops at: {cut}"
-            if task["attempts"] < taskq.MAX_ATTEMPTS:
-                self.log_to(task)(f"[{datetime.now():%Y-%m-%d %H:%M:%S}] {why}; queued again")
-                taskq.requeue(conn, task_id, f"{why}; queued again")
-                self.say(f"#{task_id}: the pipeline was cut off; queued again")
-                return
-            state, error = "failed", why
         if task is not None:
             self.log_to(task)(f"[{datetime.now():%Y-%m-%d %H:%M:%S}] ended: {state}" + (f" ({error})" if error else ""))
         taskq.finish(conn, task_id, state, error, result)

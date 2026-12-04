@@ -90,10 +90,11 @@ test('with no worker alive a queued task says so', () => {
 test("a task's new log lines go out as events, and its steps follow them", () => {
   const f = fixture();
   try {
+    // a collection's top: the pipeline alone (task 0148)
     const id = f.add({ kind: 'collect', state: 'running' });
-    f.write(id, '> Bash: python tools/pipeline.py --identity sharp --top\n');
+    f.write(id, '[2026-12-04 01:00:15] started by the background worker\n');
     f.client.poll();
-    assert.deepEqual(f.client.log(id), ['> Bash: python tools/pipeline.py --identity sharp --top']);
+    assert.deepEqual(f.client.log(id), ['[2026-12-04 01:00:15] started by the background worker']);
     f.write(id, '  | [04:14:11] >> fetch 19 sources\n  | [04:20:00]    linkedin pairs: 1/168');
     f.client.poll();
     // a line without its end waits for the rest
@@ -101,12 +102,12 @@ test("a task's new log lines go out as events, and its steps follow them", () =>
     f.write(id, '\n  | [04:40:00] ok fetch 19 sources - 26:00 (900 new)\n  | [05:00:00] pipeline finished in 45:49\n');
     f.client.poll();
     let steps = f.client.list()[0].steps;
-    assert.deepEqual(steps.map((s) => [s.key, s.state]), [['prepare', 'done'], ['fetch', 'done'], ['summary', 'running']]);
-    assert.equal(steps[1].note, '900 new');
+    assert.deepEqual(steps.filter((s) => s.state !== 'pending').map((s) => [s.key, s.state]), [['fetch', 'done']]);
+    assert.equal(steps[0].note, '900 new');
     f.set(id, { state: 'done', ended_at: new Date().toISOString() });
     f.client.poll();
     steps = f.client.list()[0].steps;
-    assert.equal(steps[2].state, 'done');
+    assert.deepEqual(steps.map((s) => [s.key, s.state]), [['fetch', 'done']]);   // the outline goes
     const finished = f.events.filter((e) => e.type === 'finished');
     assert.deepEqual(finished.map((e) => [e.task.id, e.task.state]), [[id, 'done']]);
   } finally {

@@ -38,9 +38,11 @@ def test_a_task_is_listed_with_its_slot_needs_and_origin(conn):
     added = taskq.add(conn, "rest", "ftf", origin="agent")
     task = added["task"]
     assert added["added"] and task["state"] == "queued"
-    assert (task["slot"], task["needs"], task["origin"]) == ("collect", ["ai"], "agent")
+    # a run that fetches needs no AI (task 0148); the AI read does
+    assert (task["slot"], task["needs"], task["origin"]) == ("collect", [], "agent")
     assert task["log_path"].endswith(f"tasks\\{task['id']}.log") or task["log_path"].endswith(f"tasks/{task['id']}.log")
     assert [t["id"] for t in taskq.tasks(conn)] == [task["id"]]
+    assert taskq.add(conn, "ai", "ftf", origin="agent")["task"]["needs"] == ["ai"]
 
 
 def test_the_same_task_is_not_queued_twice_but_another_vacancy_is(conn):
@@ -90,7 +92,7 @@ def test_a_task_waits_for_the_desktop_with_the_reason_and_the_desktop_worker_tak
 
 def test_ai_work_waits_for_sign_in_when_the_background_worker_has_no_ai(conn):
     worker(conn, caps=())
-    top = taskq.add(conn, "collect", "ftf", origin="app")["task"]
+    top = taskq.add(conn, "ai", "ftf", origin="app")["task"]
     assert claim(conn, caps=()) is None
     assert taskq.get(conn, top["id"])["waiting_for"] == "the owner's sign-in: AI does not run without it"
     worker(conn, "desktop", BOTH)
@@ -113,7 +115,7 @@ def test_the_desktop_worker_runs_everything_while_no_background_worker_lives(con
 
 
 def test_no_live_worker_is_said_so(conn):
-    task = taskq.add(conn, "rest", "ftf", origin="app")["task"]
+    task = taskq.add(conn, "ai", "ftf", origin="app")["task"]
     taskq.claim(conn, "background", ("ai",), pid=1)  # its own row is not written by claim
     assert taskq.get(conn, task["id"])["waiting_for"].startswith("no worker is running")
 
@@ -121,7 +123,7 @@ def test_no_live_worker_is_said_so(conn):
 def test_ai_limit_holds_ai_work_and_lets_the_rest_go(conn):
     worker(conn)
     taskq.set_state_value(conn, "ai_blocked_until", taskq.iso(taskq.now() + timedelta(hours=2)))
-    top = taskq.add(conn, "collect", "ftf", origin="app")["task"]
+    top = taskq.add(conn, "ai", "ftf", origin="app")["task"]
     linkedin = taskq.add(conn, "linkedin", "ftf", origin="app")["task"]
     assert claim(conn)["id"] == linkedin["id"]
     assert taskq.get(conn, top["id"])["waiting_for"].startswith("the AI usage limit")
@@ -418,3 +420,17 @@ def test_a_failing_pipeline_run_from_a_terminal_is_listed_failed(isolated_data_d
         (task,) = taskq.tasks(conn)
     assert (task["kind"], task["args"], task["state"], task["error"]) == (
         "pipeline", {"mode": "top"}, "failed", "RuntimeError: network down")
+
+
+def test_a_repair_and_a_source_collection_are_queued_once_per_source(conn):
+    """Task 0148: two broken sources are two repairs; the same one is one."""
+    a = taskq.add(conn, "repair", "ftf", origin="auto", args={"source": "jobicy"})
+    b = taskq.add(conn, "repair", "ftf", origin="auto", args={"source": "himalayas"})
+    again = taskq.add(conn, "repair", "ftf", origin="auto", args={"source": "jobicy"})
+    assert a["added"] and b["added"] and not again["added"] and again["task"]["id"] == a["task"]["id"]
+    assert (a["task"]["slot"], a["task"]["needs"]) == ("repair", ["ai"])
+    source = taskq.add(conn, "source", "ftf", origin="auto", args={"source": "jobicy"})["task"]
+    assert (source["slot"], source["needs"]) == ("collect", [])
+    for bad in (None, {}, {"source": "../x"}, {"source": "a b"}):
+        with pytest.raises(ValueError):
+            taskq.add(conn, "repair", "ftf", origin="auto", args=bad)

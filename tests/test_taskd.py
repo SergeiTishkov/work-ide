@@ -243,13 +243,9 @@ def task(kind, **fields):
 def test_the_commands_of_each_kind():
     py = "py"
     tools = lambda name: str(Path("tools") / name)  # noqa: E731
+    # a collection's top is the pipeline itself, no agent session (task 0148)
     collect = taskd.command(task("collect"), python=py, claude="claude")
-    assert collect.argv[:3] == ["claude", "-p", "/top ftf"] and "stream-json" in collect.argv
-    assert collect.follow_dir.parts[-3:] == ("identities", "ftf", "runs")
-    # the pipeline stays in the foreground of the session (task 0088)
-    assert collect.env["CLAUDE_CODE_DISABLE_BACKGROUND_TASKS"] == "1"
-    assert int(collect.env["BASH_DEFAULT_TIMEOUT_MS"]) >= 3600 * 1000
-    assert collect.env["BASH_MAX_TIMEOUT_MS"] == collect.env["BASH_DEFAULT_TIMEOUT_MS"]
+    assert collect.argv == [py, tools("pipeline.py"), "--identity", "ftf", "--top"] and collect.env == {}
     assert taskd.command(task("rest"), python=py).env == {}
     assert taskd.command(task("rest"), python=py).argv == [py, tools("pipeline.py"), "--identity", "ftf", "--rest"]
     assert taskd.command(task("ai"), python=py).argv == [py, tools("pipeline.py"), "--identity", "ftf", "--ai"]
@@ -279,6 +275,14 @@ def test_the_commands_of_each_kind():
     batch = taskd.command(task("cv_batch"), python=py)
     assert batch.argv == [py, tools("cv_batch.py"), "ftf"] and batch.graceful_stop
     assert taskd.command(task("reputation", vacancy_id="v1"), python=py).argv[1] == tools("reputation_lookup.py")
+    # a broken source's repair, and its collection once it works (task 0148)
+    assert taskd.command(task("repair", args={"source": "jobicy"}), python=py).argv == [
+        py, tools("source_repair.py"), "--identity", "ftf", "--source", "jobicy"]
+    assert taskd.command(task("source", args={"source": "jobicy"}), python=py).argv == [
+        py, tools("pipeline.py"), "--identity", "ftf", "--source", "jobicy"]
+    for bad in ({}, {"source": "x; rm"}):
+        with pytest.raises(ValueError):
+            taskd.command(task("repair", args=bad), python=py)
 
 
 @pytest.mark.parametrize("bad", [
@@ -290,10 +294,11 @@ def test_a_task_that_does_not_fit_has_no_command(bad):
         taskd.command(bad, python="py", claude="claude")
 
 
-def test_a_collection_without_claude_says_so(monkeypatch):
+def test_a_collection_needs_no_claude(monkeypatch):
+    """2026-12-04: the `claude` session of the top failed its sign-in and the
+    whole collection with it (task 0148)."""
     monkeypatch.setattr(taskd, "claude_executable", lambda: None)
-    with pytest.raises(RuntimeError, match="claude"):
-        taskd.command(task("collect"), python="py")
+    assert taskd.command(task("collect"), python="py").argv[-1] == "--top"
 
 
 def test_agent_events_read_as_log_lines():
@@ -354,72 +359,6 @@ def test_a_real_process_is_killed_with_its_children_on_stop(isolated_data_dir):
     assert handle.outcome(run_until_ended(handle))[0] == "stopped"
 
 
-def test_the_pipeline_log_is_followed_during_a_collection(isolated_data_dir, tmp_path):
-    runs = tmp_path / "runs"
-    runs.mkdir()
-    (runs / "pipeline_old.log").write_text("[09:00:00] >> old run\n", encoding="utf-8")
-    old = time.time() - 3600
-    import os
-    os.utime(runs / "pipeline_old.log", (old, old))
-    # its own log, and a LinkedIn run's beside it, which is not followed (task 0088)
-    script = ("import time, pathlib; time.sleep(0.3); "
-              f"pathlib.Path(r'{runs / 'pipeline_linkedin.log'}').write_text("
-              "'[09:59:00] pipeline (linkedin) started (queue task 8); log: x\\n'); "
-              f"pathlib.Path(r'{runs / 'pipeline_new.log'}').write_text("
-              "'[10:00:00] pipeline (top) started (queue task 7); log: x\\n[10:00:01] >> fetch\\n'); "
-              "time.sleep(1.5)")
-    lines = []
-    cmd = taskd.Command([sys.executable, "-c", script], follow_dir=runs)
-    run_until_ended(taskd.Process(task("collect"), cmd, lines.append))
-    assert lines == ["  | [10:00:00] pipeline (top) started (queue task 7); log: x", "  | [10:00:01] >> fetch"]
-
-
-def test_a_pipeline_log_of_the_task_that_never_finished_is_found(tmp_path):
-    runs = tmp_path / "runs"
-    runs.mkdir()
-    since = time.time()
-    (runs / "pipeline_a.log").write_text(
-        "[20:14:04] pipeline (top) for 'ftf' started (queue task 10); log: x\n"
-        "[20:14:29]    ok jobicy: 100 records\n", encoding="utf-8")
-    (runs / "pipeline_b.log").write_text(
-        "[20:12:07] pipeline (linkedin) for 'ftf' started (queue task 11); log: x\n", encoding="utf-8")
-    assert taskd.cut_off_pipeline(runs, 10, since) == "[20:14:29]    ok jobicy: 100 records"
-    assert taskd.cut_off_pipeline(runs, 12, since) is None          # no log of its own: nothing to say
-    with (runs / "pipeline_a.log").open("a", encoding="utf-8") as fh:
-        fh.write("[21:02:00] pipeline finished in 47:56\n")
-    assert taskd.cut_off_pipeline(runs, 10, since) is None
-    assert taskd.pipeline_task("[20:14:04] pipeline (top) for 'ftf' started; log: x") is None
-
-
-class CutOffHandle(FakeHandle):
-    """A collect session that ended done while its pipeline's log stops short."""
-
-    def cut_off(self):
-        return "[20:14:29]    ok jobicy: 100 records"
-
-
-def test_a_session_that_ends_before_its_pipeline_is_queued_again_then_fails(made, isolated_data_dir):
-    # 2026-10-22, task 10: "done" 28 s after the pipeline started; it had died
-    make, _, _ = made
-    worker = make("background", ("ai",))
-    handles = {}
-
-    def start(task, on_line):
-        handles[task["id"]] = CutOffHandle(task, on_line)
-        return handles[task["id"]]
-
-    worker.start = start
-    top = add("collect")
-    worker.tick()
-    for attempt in range(1, taskq.MAX_ATTEMPTS + 1):
-        assert (state(top)["state"], state(top)["attempts"]) == ("running", attempt)
-        handles[top].code = 0
-        worker.tick()               # ends it, and starts it again in the same round
-    ended = state(top)
-    assert ended["state"] == "failed" and "ok jobicy: 100 records" in ended["error"]
-    assert "queued again" in Path(ended["log_path"]).read_text(encoding="utf-8")
-
-
 # --- the machine and Task Scheduler --------------------------------------------------
 
 def test_a_worker_started_for_the_app_returns_at_once_and_holds_no_pipe_of_its_caller(tmp_path):
@@ -458,13 +397,14 @@ def test_a_task_that_meets_the_limit_goes_back_to_the_queue_and_holds_the_ai_wor
     handles = {}
 
     def start(task, on_line):
-        handles[task["id"]] = LimitHandle(task, on_line, resets) if task["kind"] == "collect" else FakeHandle(task, on_line)
+        handles[task["id"]] = LimitHandle(task, on_line, resets) if task["kind"] == "ai" else FakeHandle(task, on_line)
         return handles[task["id"]]
 
     worker = made[0]("background", ("ai",))
     worker.start = start
     with taskq.session() as conn:
-        top = taskq.add(conn, "collect", "ftf", origin="app")["task"]
+        # the AI read; a collection needs no AI since task 0148
+        top = taskq.add(conn, "ai", "ftf", origin="app")["task"]
         rest = taskq.add(conn, "rest", "ftf", origin="app")["task"]
     worker.tick()
     handles[top["id"]].code = 0      # it ended, and its output said the limit
@@ -500,7 +440,7 @@ def test_at_the_reset_one_check_lets_the_ai_work_go_on(made, isolated_data_dir):
     worker.probe = lambda: calls.append(1) or (False, None, "claude answers")
     with taskq.session() as conn:
         taskq.set_state_value(conn, "ai_blocked_until", taskq.iso(taskq.now() - timedelta(seconds=5)))
-        task = taskq.add(conn, "collect", "ftf", origin="app")["task"]
+        task = taskq.add(conn, "ai", "ftf", origin="app")["task"]
     worker.tick()
     _wait_probe(worker)
     with taskq.session() as conn:

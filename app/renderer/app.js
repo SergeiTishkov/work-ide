@@ -3406,12 +3406,12 @@
     pending: '○',
   };
   // the tasks that run the pipeline: an identity's base changes when they end
-  const PIPELINE_KINDS = new Set(['collect', 'rest', 'linkedin', 'pipeline', 'clean', 'links', 'ai', 'rescore']);
+  const PIPELINE_KINDS = new Set(['collect', 'rest', 'linkedin', 'pipeline', 'clean', 'links', 'ai', 'rescore', 'source']);
   const TASK_KIND_KEYS = {
     collect: 'task.kind.collect', rest: 'task.kind.rest', linkedin: 'task.kind.linkedin', cv: 'task.kind.cv',
     letter: 'task.kind.letter', reputation: 'task.kind.reputation', batch: 'task.kind.batch',
     pipeline: 'task.kind.pipeline', clean: 'task.kind.clean', links: 'task.kind.links', ai: 'task.kind.ai',
-    rescore: 'task.kind.rescore',
+    rescore: 'task.kind.rescore', source: 'task.kind.source', repair: 'task.kind.repair',
   };
   // who added a task, when not this app (tools/taskq.py ORIGINS)
   const TASK_ORIGIN_KEYS = {
@@ -3428,7 +3428,7 @@
     load: 'step.load', fetch: 'step.fetch', rescore: 'step.rescore', duplicates: 'step.duplicates',
     links: 'step.links', companies: 'step.companies', descriptions: 'step.descriptions',
     channels: 'step.channels', wikidata: 'step.wikidata', save: 'step.save',
-    selection: 'step.selection', contracts: 'step.contracts',
+    selection: 'step.selection', contracts: 'step.contracts', template: 'step.template',
   };
   const TASK_STATE_KEYS = {
     queued: 'task.state.queued', running: 'task.state.running', done: 'task.state.done',
@@ -3438,7 +3438,8 @@
 
   function taskLabel(task) {
     const what = t(TASK_KIND_KEYS[task.kind] || 'task.kind.other', { kind: task.kind });
-    if (PIPELINE_KINDS.has(task.kind)) return [what, task.identity].filter(Boolean).join(' · ');
+    // a source's own collection names the source (task 0148)
+    if (PIPELINE_KINDS.has(task.kind)) return [what, task.title, task.identity].filter(Boolean).join(' · ');
     if (task.kind === 'batch') {
       const p = task.progress;
       return [what, task.identity, p && `${p.index || 0}/${p.total || 0}`].filter(Boolean).join(' · ');

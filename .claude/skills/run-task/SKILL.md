@@ -33,6 +33,8 @@ go on.
 | The full cycle of `/run` (step 4) | `python tools/taskq.py add pipeline --identity <p> --args '{"skip_contracts": true}'` |
 | The top only (`pipeline.py --top`) | `python tools/taskq.py add pipeline --identity <p> --args '{"mode": "top"}'` |
 | LinkedIn / the rest of the base | `python tools/taskq.py add linkedin --identity <p>` / `add rest ...` |
+| One source alone (after a repair by hand) | `python tools/taskq.py add source --identity <p> --args '{"source": "<name>"}'` |
+| A broken source's repair loop | `python tools/taskq.py add repair --identity <p> --args '{"source": "<name>"}'` |
 | A clean-up | `python tools/taskq.py add clean --identity <p> --args '{"statuses": [...], "ages": [...], "classes": [...]}'` — at least one list, with the values of `tools/cleanup.py --help` (an age is counted from the posting date: `older` is more than 30 days, not "before the last run"). Deleting cannot be undone: run `cleanup.py ... --dry-run` first and show the person the counts |
 | A CV / a cover letter | `python tools/taskq.py add cv --identity <p> --vacancy <id> [--instructions "..."]` (`letter` alike) |
 | A CV/CL batch | `python tools/taskq.py add cv_batch --identity <p>` |
@@ -41,8 +43,14 @@ go on.
 | The base rescored alone, after a change to the scoring or the identity's settings | `python tools/taskq.py add rescore --identity <p>` (`pipeline.py --rescore`, task 0141; nothing fetched or read, what rises is queued for its AI read) |
 | On a timetable ("every day at 7") | `python tools/taskq.py schedule add <collect\|linkedin\|rest\|clean\|cv_batch\|links> --identities <p,p\|all> --cron "0 7 * * *" [--missed catch_up\|skip] [--args '<JSON>']`; `schedule list`, `schedule next "<cron>"` (show the person the next runs before adding), `schedule on\|off\|remove <id>`. Ask the person what a run missed while the computer was off does: caught up once, or skipped |
 
-`collect` queues a group: the top (the agent's `/top`), LinkedIn beside it,
-the rest of the base after both, a CV/CL batch after each. `--after <ids>`
+`collect` queues a group: the top (`pipeline.py --top`, run by the worker
+itself, no agent session; task 0148), LinkedIn beside it, the rest of the
+base after both, a CV/CL batch after each. None of them needs the AI to
+start: without it the vacancies wait unread ("not processed by the AI")
+and an `ai` task reads them when the AI answers. A source whose live
+contract fails gets a `repair` task (up to 3 `/source-doctor` sessions);
+repaired, a `source` task collects it (`pipeline.py --source <name>`) and a
+CV/CL batch follows; not repaired, a ticket in `tasks/1-triage`. `--after <ids>`
 makes a task wait for others. The origin is set by itself ("agent" in a
 Claude Code session). The same task already queued or running is not added
 twice: the answer is `"added": false` with the task that is there.

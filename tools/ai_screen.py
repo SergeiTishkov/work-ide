@@ -376,7 +376,10 @@ def screen(vacancies: dict, prefix: str, brief: str, *, classes=SCREENED_CLASSES
                 with lock:
                     if not limited:
                         limited.append(exc)
-                        progress.log(f"!! {exc}: the AI check stops, no further call is sent")
+                        # Not the queue's mark (ai_limit.MARK): a run that fetches
+                        # goes on without the AI, its read waits (task 0148)
+                        progress.log(f"!! the AI is not available ({exc.text[:200]}; until "
+                                     f"{exc.when()}): the AI check stops, no further call is sent")
                     stats["not_sent"] = stats.get("not_sent", 0) + 1
                 return None
             except Exception as exc:  # noqa: BLE001 — one posting must not stop the rest
