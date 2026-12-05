@@ -53,6 +53,37 @@ The eval measures what the pipeline does (the model's answer and the
 program's checks after it), on frozen postings with known answers, so a
 prompt change is judged by numbers before it reaches the base.
 
+The owner, 2026-12-06, on how the eval judges a posting:
+- First priority: no posting that fits is removed. Second: the postings
+  that do not fit are removed, never at the cost of the first. Not "let
+  everything through": about 20 postings a month fit, against about 300
+  remote-within-one-country ones; the person cannot read them all.
+- The answer comes from the sum of the signs, not from one rule. A
+  location field such as "Canada (Remote)" or "USA - Remote" with nothing
+  else said may go either way ("Remote (country)" usually means remote
+  within that country, but a director once wrote about an applied posting
+  marked "Office" that was in fact remote worldwide). With "occasional
+  trips to the office" next to it, it goes. Removing these is welcome but
+  is not the first goal: an earlier tightening cut fitting postings along
+  with them, more than once.
+- Remote within one country said in words ("remote-first across the UK",
+  "a remote role in Canada", "join our team in Canada") is removed, with
+  the same care.
+- IR35 is not a rule. Outside IR35 makes a posting less likely to fit,
+  not refused; with signs of hiring abroad it stays. Inside IR35 pays
+  through UK payroll.
+- Up to 10 rounds of prompt changes against the eval. The eval is run
+  only when the rules that judge remote-within-a-country change; it costs
+  money, unlike the unit tests, and is not run for its own sake.
+
+So the eval has three kinds of case: "keep" (no stated limit and a sign
+the person can be hired: anywhere, Europe or EMEA, a time zone they cover,
+an exception for people elsewhere, a preference only), "refuse" (a limit
+in words), and "either" (a country or city in the location field or the
+board's tags, nothing else said; IR35 alone). Lost = a "keep" answered
+"no"; caught = a "refuse" answered "no"; the share of "either" removed is
+reported beside them and counts for the second priority only.
+
 The rule in `tasks/README.md` and CLAUDE.md §5 (task 0103) still holds:
 answers already given are not read again without the owner's explicit yes.
 The change acts on postings the AI check reads after it.
@@ -81,15 +112,16 @@ sharp --force`).
 - DONE - Ask the owner whether to read again the postings already rejected. The owner, 2026-11-02: yes, for the vacancies first seen since Monday 2026-10-26; from the stored texts, with no new fetch
 - DONE - The re-read limited to a window: `pipeline.py --ai --reread --since YYYY-MM-DD` and the task argument `"since"` (`taskd.py`) read again only the vacancies first seen from that day, and the window's stretches are not cut by `STRETCH_LIMIT`; tests; CLAUDE.md §5 and docs/ARCHITECTURE.md
 - DONE - The re-read of 2026-10-26 onwards after a rescore of the base (tasks 63 and 65; task 64 ran on a worker started before task 0103 and read nothing, task 0110). 376 read for $5.61. Of the 445 answers given before: 411 reject → reject, 20 reject → keep, 13 keep → keep, 1 keep → reject. Of the rejects, 307 on location (134 of them hybrid or onsite), 88 on CV fit. The week's top classes hold 26 vacancies (hot_lead 6, worth_a_look 10, long_shot 10), against 14 before
-- TO DO - Location rejects that still rest on a named place: of 142 remote postings rejected on location, a sample of 20 held about five with no stated limit ("Location: Seattle, WA", "Work Environment Remote" in Chicago, "Outside IR35, fully remote"). Measure the share and decide with the owner whether the screening model needs a further change. Measured 2026-12-06: 146 of 458 (comment below). The owner: yes, through an eval on Haiku (the items below)
+- DONE - Location rejects that still rest on a named place: of 142 remote postings rejected on location, a sample of 20 held about five with no stated limit ("Location: Seattle, WA", "Work Environment Remote" in Chicago, "Outside IR35, fully remote"). Measure the share and decide with the owner whether the screening model needs a further change. Measured 2026-12-06: 146 of 458 (comment below). The owner: yes, through an eval on Haiku (the items below)
 
 ### TO DO - Eval of the location answer
-- TO DO - The eval set: frozen cases outside git (`data/identities/sharp/evals/location/`), each the exact message the model reads (`ai_screen.model_message`), the brief it was read with, and the expected answer: "refuses" (a limit the text states) or "keeps" (a named place, or nothing said). Seeded from the 458 rejects read by hand on 2026-12-06 (226 refuses, 146 keeps) plus kept postings, including the worldwide ones, so a prompt that keeps everything shows as wrong. Cases the owner has not decided (IR35/1099/W2 alone, the 14 borderline) stay out until decided
-- TO DO - The owner checks the labels: every borderline case and a sample of 20 from each side
+- TO DO - The eval set: frozen cases outside git (`data/identities/sharp/evals/location/`), each the exact message the model reads (`ai_screen.model_message`) and its kind, "keep", "refuse" or "either" (Business). Seeded from the 458 rejects read by hand on 2026-12-06, the postings the person applied to, and kept postings checked for a stated limit, so a prompt that keeps everything shows as wrong
+- DONE - The owner checks the labels. The owner, 2026-12-06: the agent's labels stand; the agent reads the borderline cases again and asks only where unsure (answered the same day: location-field labels, remote within one country in words, IR35)
 - TO DO - Split: two thirds to work the prompts on, one third held out and run only to confirm a change; the split fixed once, by vacancy (duplicates on one side)
-- TO DO - The runner (`tools/ai_eval.py`): the same `call_model` and the same program checks as the pipeline, every case run twice (Haiku's answers vary), writes per-case answers and the totals: lost (keeps answered "no"), let through (refuses answered otherwise), flips between the two runs, cost. Results stay outside git; tests with a fake model
+- TO DO - The runner (`tools/ai_eval.py`): the same `call_model` and the same program checks as the pipeline, every case run twice (Haiku's answers vary) for the baseline and the final check, once in the rounds between, writes per-case answers and the totals: lost ("keep" answered "no"), caught ("refuse" answered "no"), the share of "either" removed, flips between the two runs, cost. Results stay outside git; tests with a fake model
 - TO DO - Baseline: the current prompts on the whole set, before any change
-- TO DO - The prompt work, change by change against the working part, each change and its numbers written down: the location rules in `config/ai_screen_prompt.md` and the brief; the model naming the words that state the limit and the program turning a "no" without such words (empty, not in the text, or only a location field or a board tag) into "unclear". Target (the owner, 2026-12-06): on the held-out part about 1% lost, at least 80% of refuses still refused; fewer losses are worth more postings let through, but not ten times more
+- TO DO - The prompt work, change by change against the working part, at most 10 rounds, each change and its numbers written down: the location rules in `config/ai_screen_prompt.md` and the brief; the model naming the words that state the limit and the program turning a "no" without such words (empty, not in the text, or only a location field or a board tag) into "unclear". Target (the owner, 2026-12-06): on the held-out part about 1% lost, at least 80% of refuses still refused; fewer losses are worth more postings let through, but not ten times more
+- TO DO - The rule on when the eval runs, in CLAUDE.md §5 and the runner's help: only when the rules that judge remote within a country change (the screening prompt's location part, the brief's, the program's checks of the answer); never as part of the tests
 - TO DO - Ask the owner whether to read again the postings the old answers rejected, once the change is in (about 146 known now; cost from the eval's cost per case)
 
 ________________________________________________________________________
