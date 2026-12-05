@@ -1,7 +1,7 @@
 # 0109 A remote posting that names one country reaches the list; only a stated limit refuses it
 
 Source: the owner, 2026-11-02
-Scope: identity:sharp, config
+Scope: identity:sharp, config, tools
 
 ## Business
 In the week of 2026-10-26, the scripts passed 445 new postings to the AI
@@ -43,6 +43,16 @@ twenty of hot_lead, +30 put 16 of 33 (`sharp_criteria.yaml`,
 owner describes. Whether it still ranks worldwide postings first, once the
 country-named ones are back, has to be measured.
 
+Measured 2026-12-06 (comment below): after the prompt change the model
+still rejects about a third of the remote postings it refuses on location
+(146 of 458 that fit the CV) for a named place alone. The prompt says the
+opposite; Haiku does not follow it. The owner, 2026-12-06: the screening
+stays on Haiku for its price; the prompts are engineered against an eval
+set until the share of good postings lost is as small as it can be made.
+The eval measures what the pipeline does (the model's answer and the
+program's checks after it), on frozen postings with known answers, so a
+prompt change is judged by numbers before it reaches the base.
+
 The rule in `tasks/README.md` and CLAUDE.md §5 (task 0103) still holds:
 answers already given are not read again without the owner's explicit yes.
 The change acts on postings the AI check reads after it.
@@ -67,11 +77,20 @@ sharp --force`).
 - DONE - `config/ai_brief_prompt.md` and `config/ai_screen_prompt.md`: location refuses only on a limit the text states; the sentence on naming one country goes; a country with no stated limit is `location_ok` "unclear", which does not reject; tests
 - DONE - The principle (positive prejudice: keep when in doubt, the person rejects by hand) written at the top of both prompts and in the sharp template's description ("Keep when in doubt", V35; hard disqualifier 2 now says "a residency requirement the posting states")
 - DONE - Rewrite the sharp brief and check that it no longer says a named country is unreachable (the brief written 2026-12-04 says a remote posting that merely names one country or city, with no limit stated, stays reachable; checked 2026-12-06)
-- TO DO - After the next collections: where the country-named postings land against the worldwide ones in the classes, and whether the reachability bonus (30) still puts the worldwide ones first; tune it with the owner if not
+- DONE - After the next collections: where the country-named postings land against the worldwide ones in the classes, and whether the reachability bonus (30) still puts the worldwide ones first; tune it with the owner if not. Measured 2026-12-06: the bonus keeps the postings the scripts recognise first (92-100% in the top two classes, against 43% for country-named ones); the 30 needs no change. Part of the worldwide postings is not recognised by the scripts (comment 2026-12-06)
 - DONE - Ask the owner whether to read again the postings already rejected. The owner, 2026-11-02: yes, for the vacancies first seen since Monday 2026-10-26; from the stored texts, with no new fetch
 - DONE - The re-read limited to a window: `pipeline.py --ai --reread --since YYYY-MM-DD` and the task argument `"since"` (`taskd.py`) read again only the vacancies first seen from that day, and the window's stretches are not cut by `STRETCH_LIMIT`; tests; CLAUDE.md §5 and docs/ARCHITECTURE.md
 - DONE - The re-read of 2026-10-26 onwards after a rescore of the base (tasks 63 and 65; task 64 ran on a worker started before task 0103 and read nothing, task 0110). 376 read for $5.61. Of the 445 answers given before: 411 reject → reject, 20 reject → keep, 13 keep → keep, 1 keep → reject. Of the rejects, 307 on location (134 of them hybrid or onsite), 88 on CV fit. The week's top classes hold 26 vacancies (hot_lead 6, worth_a_look 10, long_shot 10), against 14 before
-- TO DO - Location rejects that still rest on a named place: of 142 remote postings rejected on location, a sample of 20 held about five with no stated limit ("Location: Seattle, WA", "Work Environment Remote" in Chicago, "Outside IR35, fully remote"). Measure the share and decide with the owner whether the screening model needs a further change
+- TO DO - Location rejects that still rest on a named place: of 142 remote postings rejected on location, a sample of 20 held about five with no stated limit ("Location: Seattle, WA", "Work Environment Remote" in Chicago, "Outside IR35, fully remote"). Measure the share and decide with the owner whether the screening model needs a further change. Measured 2026-12-06: 146 of 458 (comment below). The owner: yes, through an eval on Haiku (the items below)
+
+### TO DO - Eval of the location answer
+- TO DO - The eval set: frozen cases outside git (`data/identities/sharp/evals/location/`), each the exact message the model reads (`ai_screen.model_message`), the brief it was read with, and the expected answer: "refuses" (a limit the text states) or "keeps" (a named place, or nothing said). Seeded from the 458 rejects read by hand on 2026-12-06 (226 refuses, 146 keeps) plus kept postings, including the worldwide ones, so a prompt that keeps everything shows as wrong. Cases the owner has not decided (IR35/1099/W2 alone, the 14 borderline) stay out until decided
+- TO DO - The owner checks the labels: every borderline case and a sample of 20 from each side
+- TO DO - Split: two thirds to work the prompts on, one third held out and run only to confirm a change; the split fixed once, by vacancy (duplicates on one side)
+- TO DO - The runner (`tools/ai_eval.py`): the same `call_model` and the same program checks as the pipeline, every case run twice (Haiku's answers vary), writes per-case answers and the totals: lost (keeps answered "no"), let through (refuses answered otherwise), flips between the two runs, cost. Results stay outside git; tests with a fake model
+- TO DO - Baseline: the current prompts on the whole set, before any change
+- TO DO - The prompt work, change by change against the working part, each change and its numbers written down: the location rules in `config/ai_screen_prompt.md` and the brief; the model naming the words that state the limit and the program turning a "no" without such words (empty, not in the text, or only a location field or a board tag) into "unclear". Target to agree with the owner, proposed: on the held-out part at most 5% lost, at least 85% of refuses still refused
+- TO DO - Ask the owner whether to read again the postings the old answers rejected, once the change is in (about 146 known now; cost from the eval's cost per case)
 
 ________________________________________________________________________
 
