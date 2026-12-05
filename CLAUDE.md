@@ -308,6 +308,15 @@ The project is succeeding if:
   change, 30 of 121 kept vacancies came back rejected on other grounds
   (task 0100). The scorer's rescoring of the base is not covered: it costs
   nothing and every rest run does it.
+- **The location eval runs only when the remote-within-one-country rules
+  change.** `tools/ai_eval.py` sends a fixed set of labelled postings to the
+  screening model and counts the fitting ones it loses and the limited ones
+  it refuses (task 0109). It runs after a change to those rules — the
+  location part of `config/ai_screen_prompt.md`, the reachability part of
+  `config/ai_brief_prompt.md` or the brief, a program check of the model's
+  location answer — and at no other time: every case is a paid call (about
+  $0.015, $5.5 for the dev set), unlike a test. It is never part of the
+  tests (the owner, 2026-12-06).
 - **A person's text counts for the status it was written for.** The texts
   a person writes on a vacancy (the applied comment, the "not for me" and
   "wrong pick" reasons) outlive their status: an undone or changed answer

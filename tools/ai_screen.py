@@ -225,8 +225,10 @@ def text_hash(record: dict) -> str:
     return hashlib.sha256(message(record).encode("utf-8")).hexdigest()[:16]
 
 
-def system_prompt_text(brief: str, languages=()) -> str:
-    return PROMPT_PATH.read_text(encoding="utf-8") + "\n" + brief + "\n" + languages_section(languages)
+def system_prompt_text(brief: str, languages=(), prompt: Path = PROMPT_PATH) -> str:
+    """The prompt file, the brief and the person's languages. `prompt` is
+    another prompt file to try (tools/ai_eval.py)."""
+    return prompt.read_text(encoding="utf-8") + "\n" + brief + "\n" + languages_section(languages)
 
 
 def brief_hash(brief: str, languages=()) -> str:
