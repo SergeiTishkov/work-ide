@@ -66,9 +66,58 @@ sharp --force`).
 ## Items
 - DONE - `config/ai_brief_prompt.md` and `config/ai_screen_prompt.md`: location refuses only on a limit the text states; the sentence on naming one country goes; a country with no stated limit is `location_ok` "unclear", which does not reject; tests
 - DONE - The principle (positive prejudice: keep when in doubt, the person rejects by hand) written at the top of both prompts and in the sharp template's description ("Keep when in doubt", V35; hard disqualifier 2 now says "a residency requirement the posting states")
-- TO DO - Rewrite the sharp brief and check that it no longer says a named country is unreachable
+- DONE - Rewrite the sharp brief and check that it no longer says a named country is unreachable (the brief written 2026-12-04 says a remote posting that merely names one country or city, with no limit stated, stays reachable; checked 2026-12-06)
 - TO DO - After the next collections: where the country-named postings land against the worldwide ones in the classes, and whether the reachability bonus (30) still puts the worldwide ones first; tune it with the owner if not
 - DONE - Ask the owner whether to read again the postings already rejected. The owner, 2026-11-02: yes, for the vacancies first seen since Monday 2026-10-26; from the stored texts, with no new fetch
 - DONE - The re-read limited to a window: `pipeline.py --ai --reread --since YYYY-MM-DD` and the task argument `"since"` (`taskd.py`) read again only the vacancies first seen from that day, and the window's stretches are not cut by `STRETCH_LIMIT`; tests; CLAUDE.md §5 and docs/ARCHITECTURE.md
 - DONE - The re-read of 2026-10-26 onwards after a rescore of the base (tasks 63 and 65; task 64 ran on a worker started before task 0103 and read nothing, task 0110). 376 read for $5.61. Of the 445 answers given before: 411 reject → reject, 20 reject → keep, 13 keep → keep, 1 keep → reject. Of the rejects, 307 on location (134 of them hybrid or onsite), 88 on CV fit. The week's top classes hold 26 vacancies (hot_lead 6, worth_a_look 10, long_shot 10), against 14 before
 - TO DO - Location rejects that still rest on a named place: of 142 remote postings rejected on location, a sample of 20 held about five with no stated limit ("Location: Seattle, WA", "Work Environment Remote" in Chicago, "Outside IR35, fully remote"). Measure the share and decide with the owner whether the screening model needs a further change
+
+________________________________________________________________________
+
+## Comments
+
+### Comment 2026-12-06
+Measured over the screening model's answers given after the prompt change
+(screened from 2026-11-02T14:00Z, identity sharp, model haiku).
+
+Location rejects (last item). 761 answers were `work_arrangement` remote
+and `location_ok` "no"; 458 of them `cv_fit` fits or stretch. Read by their
+`quote` (the regex groups by hand, the 169 the regexes did not place one by
+one):
+- 226 a stated limit ("only", "must be based in", "Remote from: <place>",
+  "Remote UK", a list of states, a time zone, a right to work);
+- 146 a named place only: "location: United States", the board tag
+  "market:United States", "Location: Canada – Fully Remote", "Saint Paul,
+  MN (Remote)", "Outside IR35" excluded. 112 distinct title+company, 81
+  fits, role_fit good 91 / partial 52. Among them "Location: Global, fully
+  remote", "Anywhere in the World", "Work globally, get paid globally",
+  "remote work allowed from: Europe", hours overlapping Dubai, and "unable
+  to process applications from candidates located in Belarus or Russia"
+  (the person lives in Georgia). Some reasons say it outright: "contract
+  role with hourly USD rate typically implies US", "No statement of
+  international hiring or EOR support mentioned";
+- 43 a language requirement, 9 a quote on another ground (both would be
+  rejected anyway);
+- 20 a UK or US contractor tax status alone (Outside/Inside IR35, 1099, W2);
+- 14 borderline ("hiring primarily within the US, with occasional
+  exception", "Canada (Remote)" as the location field, Canadian pension
+  benefits).
+So about a third of these rejects (146 of 458) rest on a named place, as
+the old rule did; the prompt line "a country ... with no such limit stated
+is not no" is not followed by haiku in those cases.
+
+Reachability bonus (the item before it). 329 kept answers, duplicates
+excluded, grouped by the AI's `location_ok` and the scripts'
+`residency_eligibility`:
+- scripts "likely" (the +30): 46, 92-100% in hot_lead or worth_a_look,
+  median score 33-48;
+- scripts "unknown", AI "unclear" (country named or nothing said): 126, 43%
+  in the top two classes, median 23;
+- scripts "unknown", AI "yes": 145, 34% in the top two, median 21.
+The bonus still puts the postings the scripts recognise first. The AI's
+"yes" does not separate worldwide postings: a sample of 30 holds real ones
+the scripts miss ("You do not need to be located in the U.S. ... global"
+at 25, "can be executed globally" at 0, "177 countries" at 15) and many
+that only say "remote, no restriction stated", which the prompt files under
+"unclear".
