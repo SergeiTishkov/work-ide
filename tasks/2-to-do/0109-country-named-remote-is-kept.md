@@ -89,7 +89,7 @@ sharp --force`).
 - TO DO - Split: two thirds to work the prompts on, one third held out and run only to confirm a change; the split fixed once, by vacancy (duplicates on one side)
 - TO DO - The runner (`tools/ai_eval.py`): the same `call_model` and the same program checks as the pipeline, every case run twice (Haiku's answers vary), writes per-case answers and the totals: lost (keeps answered "no"), let through (refuses answered otherwise), flips between the two runs, cost. Results stay outside git; tests with a fake model
 - TO DO - Baseline: the current prompts on the whole set, before any change
-- TO DO - The prompt work, change by change against the working part, each change and its numbers written down: the location rules in `config/ai_screen_prompt.md` and the brief; the model naming the words that state the limit and the program turning a "no" without such words (empty, not in the text, or only a location field or a board tag) into "unclear". Target to agree with the owner, proposed: on the held-out part at most 5% lost, at least 85% of refuses still refused
+- TO DO - The prompt work, change by change against the working part, each change and its numbers written down: the location rules in `config/ai_screen_prompt.md` and the brief; the model naming the words that state the limit and the program turning a "no" without such words (empty, not in the text, or only a location field or a board tag) into "unclear". Target (the owner, 2026-12-06): on the held-out part about 1% lost, at least 80% of refuses still refused; fewer losses are worth more postings let through, but not ten times more
 - TO DO - Ask the owner whether to read again the postings the old answers rejected, once the change is in (about 146 known now; cost from the eval's cost per case)
 
 ________________________________________________________________________
@@ -140,3 +140,24 @@ the scripts miss ("You do not need to be located in the U.S. ... global"
 at 25, "can be executed globally" at 0, "177 countries" at 15) and many
 that only say "remote, no restriction stated", which the prompt files under
 "unclear".
+
+________________________________________________________________________
+
+### Comment 2026-12-06, IR35
+The base holds 790 postings that mention IR35 (UK rules for a contractor
+working through their own company: inside means taxed as an employee,
+through an umbrella company on UK payroll; outside means the contractor's
+company takes the pay). 486 say inside, 282 outside. None of them offers
+remote work from anywhere: the 13 that contain "worldwide", "globally" or
+"outside the UK" use them for the company, its customers, data transfer,
+or "must not have been outside of the UK for more than 6 months". Of the
+132 remote outside-IR35 postings, 40 also say UK-based or ask for UK
+residence in words.
+
+Advisers' pages (Grant Thornton, Pinsent Masons, ContractorCalculator,
+Kingsbridge) agree that IR35 concerns UK-resident contractors: a contractor
+who is not UK tax resident and works wholly abroad is outside its scope,
+and no UK employment taxes are due. An outside-IR35 posting therefore
+expects a UK contractor's company, but the words do not refuse one
+abroad; an inside-IR35 posting pays through UK payroll.
+
