@@ -209,6 +209,21 @@ office" and "Location: EU", both keep to either by the owner's rules.
   through: limits the model paraphrased ("requires US work authorization
   for government contracts", not the posting's words) and two sentences
   quoted as one; the program lifts a quote not found in the text.
+- Program refusals (no model call, counted on the stored r5 answers):
+  `ai_screen.stated_limit` and the two fixes to the quote check. Dev:
+  lost 0/94, caught 117/127 (92.1%). Holdout: lost 0/52, caught 45/50
+  (90%). The rules are general (any country of countries.yaml, any word
+  of hiring abroad stops them), checked on the 109 postings of the
+  application funnel: one hit, an inside-IR35 contract applied to on
+  2026-10-16, before the owner's IR35 rule.
+- r6 (whole set, once): r5 plus "read to the end before yes" and "copy
+  one passage character for character, the employer's text over the
+  location field". Dev: lost 0/94, caught 118/127 (92.9%), either
+  removed 25/148. Holdout: lost 0/52, caught 45/50 (90%). $3.76. Not
+  promoted: the gain is one case, within Haiku's own variation (cases
+  moved both ways between r5 and r6). What r5 and the program still let
+  through is mostly the model's judgement on single postings; further
+  rules written for them would fit this set rather than the base.
 The holdout is not clean: the program's rules were tuned after reading its
 r4 answers (a night shift, Sydney's overlap, an exclusion of Belarus and
 Russia). A clean check needs postings collected after this change.
