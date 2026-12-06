@@ -118,6 +118,23 @@ with progress in the log:
 - where the new vacancies land after scoring, and how many wait for a
   description.
 
+## How a closed posting looks
+
+Measured 2026-11-20 (task 0127; tools/availability.py has the numbers). The
+posting's own page answers 429 to most automated requests, so a LinkedIn
+posting is asked through the guest posting fragment, one at a time:
+
+| Variant | What comes back |
+|---|---|
+| 200 with a label | "No longer accepting applications" in the fragment |
+| 404 | the number names no posting |
+| Sent on to a search | the posting's page redirects to a jobs search page (10 of a sample of 63) |
+
+**Open:** 200 with a description and no label.
+
+**The check:** tools/availability.py (linkedin_verdict); tools/link_check.py
+does not ask LinkedIn.
+
 ## History
 
 **2026-10-20: a run of its own, and a pacer.** The 7-day run of 2026-10-20 met

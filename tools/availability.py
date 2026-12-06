@@ -32,13 +32,16 @@ a 429 and comes back down after pages that go through. A 429 is waited out
 same posting asked again; LIMITED_IN_A_ROW 429s in a row end the LinkedIn
 part of this run. A posting with no answer but 429 gets no verdict and stays
 first in line for the next run.
-OTHER BOARDS keep link_check's own checks: the devitjobs API, else HEAD/GET
-with 404/410 as closed.
+OTHER BOARDS keep link_check's own checks (link_check.verdict): a board's
+own list or API where it has one (devitjobs, the ATS boards,
+MyCareersFuture), else the page: 404/410, and the board's closed label or
+the list it sends a closed posting on to (closed_signs.py, task 0127).
 
 THE VERDICTS
 ------------
   open     the posting is there and takes applications
-  closed   the board says so: the closed marker, 404 or 410, taken down
+  closed   the board says so: the closed marker or label, 404 or 410,
+           sent on to its list, off its own list, taken down
   unknown  anything else: 429, a timeout, a page without a posting
 
 Stored as `link_check` (status "ok", "dead" or "unknown"), the field the list
@@ -110,12 +113,9 @@ def linkedin_verdict(job_id: str, session, timeout: int = TIMEOUT) -> dict:
     return {"status": "unknown", "http_code": code, "error": "no posting in the answer"}
 
 
-def other_verdict(vacancy: dict, session, timeout: int = TIMEOUT, devitjobs_listed=None) -> dict:
+def other_verdict(vacancy: dict, session, timeout: int = TIMEOUT, boards=None) -> dict:
     """A board other than LinkedIn: link_check's own checks."""
-    job_id = link_check._devitjobs_id(vacancy)
-    if job_id:
-        return link_check._devitjobs_results(vacancy, job_id, devitjobs_listed, session, timeout)
-    return link_check._check_one(session, vacancy["url"], timeout)
+    return link_check.verdict(vacancy, session, timeout, boards or link_check.Boards(session))
 
 
 def due(vacancy: dict, now: datetime, recheck_hours: float = RECHECK_HOURS) -> bool:
@@ -168,12 +168,11 @@ def check(vacancies: Iterable[dict], *, minutes: float = DEFAULT_MINUTES,
         import requests
 
         session = requests.Session()
-        session.headers.update({"User-Agent": common.USER_AGENT})
+        session.headers.update({"User-Agent": common.USER_AGENT, "Accept": link_check.ACCEPT})
     deadline = clock() + minutes * 60
     pacer = fetch_linkedin._Pacer()
     limited_in_a_row = 0
-    devitjobs = [v for v in todo if link_check._devitjobs_id(v)]
-    listed = link_check._devitjobs_listed(session) if devitjobs else None
+    boards = link_check.Boards(session)
     import progress
 
     tick = progress.Progress(len(todo), "availability")
@@ -214,7 +213,7 @@ def check(vacancies: Iterable[dict], *, minutes: float = DEFAULT_MINUTES,
                 # no verdict: it stays due, first in line next run
                 continue
         else:
-            result = other_verdict(vacancy, session, devitjobs_listed=listed)
+            result = other_verdict(vacancy, session, boards=boards)
         tick()
         facts = result.pop("facts", None)
         if keep_facts and facts:

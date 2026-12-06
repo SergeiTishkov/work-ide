@@ -76,6 +76,13 @@ The fixed query the contract and the measurements use, and why that one.
 What "before" and "after" compare: records, unique ids, new to a base,
 posting dates, requests and seconds.
 
+## How a closed posting looks
+Each variant the source uses for a posting that is gone (404/410, a label on
+a 200 page, a redirect to a list, off its own list or API), with the
+measurement and its date, what an open posting looks like, and the traps:
+words of "closed" that are on open pages too. tools/closed_signs.py holds
+the signs the check reads.
+
 ## History
 Dated entries: what changed at the source, what the repair was, the numbers
 before and after.
@@ -83,5 +90,7 @@ before and after.
 
 ## Coverage
 
-LinkedIn has a contract and a doc. The other sources have neither yet: they
-report `no_contract`, and each gets both the next time somebody works on it.
+LinkedIn has a contract and a doc. The other sources have no contract yet:
+they report `no_contract`, and each gets one the next time somebody works on
+it. Each has a doc with "How a closed posting looks" (measured 2026-12-07,
+task 0127); the other sections come with its contract.

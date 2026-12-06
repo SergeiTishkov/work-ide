@@ -26,6 +26,18 @@ rest run sent one HEAD per record not checked in 12 hours, 12 at a time.
 LinkedIn postings are checked by tools/availability.py, one by one through
 the guest fragment, and closed ones are found by the description reader.
 
+A CLOSED POSTING DOES NOT ALWAYS ANSWER 404 (task 0127). Measured
+2026-12-07 over 25 boards: several answer 200 with a closed label on the
+page, or send the posting on to their list or home page. The per-board
+signs are in closed_signs.py (and docs/sources/<source>.md); a board whose
+sign needs the page is asked with GET. An ATS board (Greenhouse, Lever,
+Ashby, Recruitee, Workable) is asked by its own list, one request per
+company: a posting not on it is closed (measured: Stripe, Databricks and
+Cloudflare send a closed posting on to their careers list with 200;
+JetBrains' board listed 3 of the 55 postings the base held open, every one
+of the others answering "?error=true"). MyCareersFuture is a single-page app
+answering 200 for anything; its job API states "jobStatus": "Closed".
+
 A CLOSED VERDICT STAYS CLOSED (merge): an "unknown" answer after it is not
 "open again". Until 2026-11-20 a posting the description reader found
 closed ("no longer accepting applications") was listed again 12 hours
@@ -35,6 +47,7 @@ from __future__ import annotations
 
 import re
 import sys
+import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -42,6 +55,7 @@ from typing import Callable, Optional
 from urllib.parse import urlparse
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import closed_signs  # noqa: E402
 import common  # noqa: E402
 
 DEAD_STATUS_CODES = {404, 410}
@@ -55,6 +69,25 @@ DEVITJOBS_LIST_URL = "https://devitjobs.com/api/jobsLight"
 DEVITJOBS_JOB_URL = "https://devitjobs.com/api/job/{}"
 DEVITJOBS_LIST_TIMEOUT = 60
 _DEVITJOBS_ID = re.compile(r"^https://devitjobs\.com/jobs/([0-9a-f]{24})$")
+
+# MyCareersFuture: the job API of one posting states its status.
+MCF_JOB_URL = "https://api.mycareersfuture.gov.sg/v2/jobs/{}"
+_MCF_ID = re.compile(r"^https://www\.mycareersfuture\.gov\.sg/job/([0-9a-f]{32})$")
+MCF_CLOSED = {"closed", "expired", "deleted"}
+MCF_OPEN = {"open", "re-open", "reopen", "reopened"}
+
+# The ATS providers whose list (fetch_ats._endpoint) holds every posting of a
+# company; SmartRecruiters' is cut at 100, so its postings are asked one by one.
+LISTED_ATS = {"greenhouse", "lever", "ashby", "recruitee", "workable"}
+BOARD_LIST_TIMEOUT = 60
+# Sent with every request of a check. workatastartup.com answers 406 to a
+# request without an Accept naming HTML (measured 2026-12-07); the JSON APIs
+# asked here (devitjobs, MyCareersFuture, the ATS lists) answer JSON with it.
+ACCEPT = "text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8"
+
+# A page is read up to this size for its closed label (tether.recruitee.com
+# pages are about 3 MB).
+PAGE_LIMIT = 6_000_000
 
 
 def is_linkedin_url(url: str) -> bool:
@@ -97,8 +130,22 @@ def _try_request(session, method: str, url: str, timeout: int):
         return None, exc
 
 
-def _check_one(session, url: str, timeout: int) -> dict:
-    resp, err = _try_request(session, "head", url, timeout)
+def _page(resp) -> str:
+    """The page's markup, up to PAGE_LIMIT characters; empty when unread."""
+    try:
+        text = resp.text
+    except Exception:  # noqa: BLE001 - a broken body is no label
+        return ""
+    return text[:PAGE_LIMIT] if isinstance(text, str) else ""
+
+
+def _check_one(session, url: str, timeout: int, source: Optional[str] = None) -> dict:
+    """One posting by its page: the status code, and the board's closed sign
+    (closed_signs) when it has one."""
+    sign = closed_signs.sign(source)
+    resp, err = None, None
+    if not sign.needs_page:
+        resp, err = _try_request(session, "head", url, timeout)
     if resp is None or resp.status_code in (405, 501):
         resp2, err2 = _try_request(session, "get", url, timeout)
         if resp2 is not None:
@@ -112,11 +159,115 @@ def _check_one(session, url: str, timeout: int) -> dict:
             "http_code": None,
             "error": f"{type(err).__name__}: {err}" if err else "unknown error",
         }
+    sent_on = closed_signs.gone_to(sign, url, getattr(resp, "url", "") or "")
+    if sent_on:
+        return {"status": "dead", "http_code": resp.status_code, "reason": sent_on}
     if resp.status_code in DEAD_STATUS_CODES:
         return {"status": "dead", "http_code": resp.status_code}
     if 200 <= resp.status_code < 400:
+        label = closed_signs.labelled(sign, _page(resp)) if sign.phrases else None
+        if label:
+            return {"status": "dead", "http_code": resp.status_code, "reason": label}
         return {"status": "ok", "http_code": resp.status_code}
     return {"status": "unknown", "http_code": resp.status_code}
+
+
+def _mcf_id(vacancy: dict) -> Optional[str]:
+    if vacancy.get("source") != "mycareersfuture":
+        return None
+    match = _MCF_ID.match(vacancy.get("url") or "")
+    return match.group(1) if match else None
+
+
+def _mcf_one(session, job_id: str, timeout: int) -> dict:
+    """A MyCareersFuture posting by its job API: "jobStatus" Closed is
+    closed, Open is open, 404 names no posting."""
+    resp, err = _try_request(session, "get", MCF_JOB_URL.format(job_id), timeout)
+    if resp is None:
+        return {"status": "unknown", "http_code": None,
+                "error": f"{type(err).__name__}: {err}" if err else "unknown error"}
+    if resp.status_code in DEAD_STATUS_CODES:
+        return {"status": "dead", "http_code": resp.status_code}
+    try:
+        state = str(((resp.json() or {}).get("status") or {}).get("jobStatus") or "")
+    except (ValueError, AttributeError):
+        return {"status": "unknown", "http_code": resp.status_code}
+    if state.lower() in MCF_CLOSED:
+        return {"status": "dead", "http_code": resp.status_code, "reason": f"the board says {state}"}
+    if state.lower() in MCF_OPEN:
+        return {"status": "ok", "http_code": resp.status_code}
+    return {"status": "unknown", "http_code": resp.status_code, "error": f"jobStatus {state!r}"}
+
+
+def _ats_board(vacancy: dict) -> Optional[tuple]:
+    """(provider, token) of an ATS posting whose board lists every posting."""
+    if vacancy.get("source") != "ats":
+        return None
+    parts = str(vacancy.get("external_id") or "").split(":", 2)
+    if len(parts) == 3 and parts[0] in LISTED_ATS and parts[1]:
+        return parts[0], parts[1]
+    return None
+
+
+def _ats_listed(session, provider: str, token: str, timeout: int = BOARD_LIST_TIMEOUT) -> Optional[set]:
+    """The external ids the company's board lists now, or None when the list
+    did not load or is empty (an empty list decides nothing)."""
+    import fetch_ats
+
+    url = fetch_ats._endpoint(provider, token)
+    parser = fetch_ats._PARSERS.get(provider)
+    if not url or not parser:
+        return None
+    # the descriptions are not needed here: Greenhouse's list is a tenth the size without them
+    resp, _err = _try_request(session, "get", url.replace("?content=true", ""), timeout)
+    if resp is None or resp.status_code != 200:
+        return None
+    try:
+        ids = {r["external_id"] for r in parser(resp.json(), token, token)}
+    except Exception:  # noqa: BLE001 - no list (HTML, a changed format): nothing is decided
+        return None
+    return ids or None
+
+
+class Boards:
+    """The boards' own lists, each asked once per run and shared by the
+    threads: devitjobs' and each ATS company's."""
+
+    def __init__(self, session):
+        self._session = session
+        self._lock = threading.Lock()
+        self._lists: dict = {}
+
+    def _get(self, key, load):
+        with self._lock:
+            if key not in self._lists:
+                self._lists[key] = load()
+            return self._lists[key]
+
+    def devitjobs(self) -> Optional[set]:
+        return self._get(("devitjobs",), lambda: _devitjobs_listed(self._session))
+
+    def ats(self, provider: str, token: str) -> Optional[set]:
+        return self._get(("ats", provider, token), lambda: _ats_listed(self._session, provider, token))
+
+
+def verdict(vacancy: dict, session, timeout: int, boards: Boards) -> dict:
+    """One posting other than LinkedIn: the board's own list or API where it
+    has one, else its page."""
+    job_id = _devitjobs_id(vacancy)
+    if job_id:
+        return _devitjobs_results(vacancy, job_id, boards.devitjobs(), session, timeout)
+    mcf = _mcf_id(vacancy)
+    if mcf:
+        return _mcf_one(session, mcf, timeout)
+    board = _ats_board(vacancy)
+    if board:
+        listed = boards.ats(*board)
+        if listed is not None:
+            if vacancy.get("external_id") in listed:
+                return {"status": "ok", "http_code": None, "reason": "on the board's list"}
+            return {"status": "dead", "http_code": None, "reason": "not on the board's list"}
+    return _check_one(session, vacancy["url"], timeout, vacancy.get("source"))
 
 
 def _devitjobs_id(vacancy: dict) -> Optional[str]:
@@ -203,15 +354,11 @@ def check_links(
         return stats
 
     session = requests.Session()
-    session.headers.update({"User-Agent": common.USER_AGENT})
-    devitjobs_ids = {v["id"]: _devitjobs_id(v) for v in to_check}
-    listed = _devitjobs_listed(session) if any(devitjobs_ids.values()) else None
+    session.headers.update({"User-Agent": common.USER_AGENT, "Accept": ACCEPT})
+    boards = Boards(session)
 
     def _work(v):
-        job_id = devitjobs_ids[v["id"]]
-        if job_id:
-            return v["id"], _devitjobs_results(v, job_id, listed, session, timeout)
-        return v["id"], _check_one(session, v["url"], timeout)
+        return v["id"], verdict(v, session, timeout, boards)
 
     import progress
 

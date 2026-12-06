@@ -37,11 +37,19 @@ def _to_common_schema(item: dict) -> Optional[dict]:
 
     title = str(item.get("title") or "").strip()
     company = str(item.get("company_name") or "").strip()
-    slug = str(item.get("slug") or item.get("job_id") or "").strip()
-    if not title or not company or not slug:
+    job_id = str(item.get("job_id") or "").strip()
+    slug = str(item.get("slug") or "").strip()
+    if not title or not company or not (job_id or slug):
         return None
 
-    url = slug if str(slug).startswith("http") else f"https://www.jobs.ch/en/vacancies/detail/{slug}/"
+    # The posting's page is addressed by its job id alone. Measured
+    # 2026-12-07: ".../detail/<job id>/" answers 200, ".../detail/<slug>/"
+    # (the job id with the title after it) answers 404 for an open posting;
+    # 907 postings stored as closed by that 404 (task 0127).
+    if slug.startswith("http"):
+        url = slug
+    else:
+        url = f"https://www.jobs.ch/en/vacancies/detail/{job_id or slug}/"
 
     places = item.get("place") or item.get("location") or ""
     if isinstance(places, list):

@@ -332,7 +332,11 @@ The project is succeeding if:
 - **Dead links are not shown to a person.** Confirmed explicitly (2026-07-30):
   every vacancy link in the report must be checked, and a vacancy with an
   unambiguously broken link (404/410) is removed from the shortlist rather than
-  merely demoted (see `tools/link_check.py`). Ambiguous cases — a site blocking
+  merely demoted (see `tools/link_check.py`). So is a posting the board
+  itself marks closed: its closed label on the page, a redirect to its list,
+  missing from its own list or API (the signs are per board, measured, in
+  `tools/closed_signs.py` and `docs/sources/<source>.md`; task 0127,
+  2026-12-07). Ambiguous cases — a site blocking
   automated requests, a timeout — are NOT grounds for calling a link dead:
   better to show a doubtful link by mistake than to hide a real vacancy by
   mistake.

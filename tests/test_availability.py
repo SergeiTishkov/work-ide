@@ -213,3 +213,16 @@ def test_link_check_does_not_send_linkedin_records_a_head():
     assert not link_check._should_check({"url": "https://uk.linkedin.com/jobs/view/x-4000000001"}, 12, NOW)
     assert not link_check._should_check({"url": "https://www.linkedin.com/jobs/view/4000000001/"}, 12, NOW)
     assert link_check._should_check({"url": "https://notlinkedin.com/jobs/1"}, 12, NOW)
+
+
+def test_a_board_s_closed_label_closes_it_here_too():
+    """Task 0127: the run of the listed vacancies reads the board's sign
+    (closed_signs) as the rest run does."""
+    url = "https://www.dataart.team/vacancies/de00329"
+    page = Answer(200, "<h1>Senior Data Engineer</h1><p>This vacancy is no longer available</p>")
+    page.url = url
+    session = FakeSession({}, other={url: page})
+    stats = _run([{"id": "d", "source": "dataart", "url": url}], session)
+    assert stats["changed"]["d"]["status"] == "dead"
+    assert stats["changed"]["d"]["reason"] == 'the page says "this vacancy is no longer available"'
+    assert session.asked == [url], "one GET, no HEAD first"

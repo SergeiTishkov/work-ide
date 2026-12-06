@@ -324,6 +324,21 @@ link (the same principle as in `kb.mark_duplicates`). The check is cached for 12
 hours per vacancy (`recheck_after_hours`) so as not to hammer the job boards on
 every pipeline run.
 
+Revised 2026-12-07 (task 0127): a status code alone missed most closed
+postings off LinkedIn. Over 25 boards, 13 postings each, boards answered 200
+for a closed posting with a label on the page (djinni, dataart, remoteok,
+justjoin.it, jobserve, jobspresso), sent it on to their list or home page
+(arc.dev, jobs.ch, workingnomads, weworkremotely, Stripe, Databricks,
+Greenhouse's ?error=true), or served one app page for every address
+(MyCareersFuture, toloka.ai). Two boards were wrong the other way: arc.dev
+answers HEAD with 404 for an open posting, and jobs.ch's slug address
+answers 404 for every posting; 94 and 907 open postings were stored as dead.
+Now each board's own closed sign counts as closed (`tools/closed_signs.py`,
+per board, each measured in `docs/sources/<source>.md`), an ATS posting is
+asked by its company's list, MyCareersFuture by its job API, and a board
+whose sign needs the page is asked with GET. A sign is a board's own: a
+redirect or a "closed" word on a board without a measured sign is not one.
+
 ### Whether a listed vacancy is still open (task 0127, 2026-11-20)
 The HEAD check above was blind on LinkedIn, which makes up most of the list:
 1,041 of the 1,071 listed LinkedIn vacancies of SHARP carried "unknown 429",
@@ -337,7 +352,7 @@ cards never read, and would have taken LinkedIn's budget first.
 - LinkedIn one by one through the guest posting fragment, paced as the
   collection is: "No longer accepting applications" or 404 is closed, a
   description is open, a 429 is no verdict.
-- The other boards as `link_check.py` does.
+- The other boards as `link_check.py` does (`link_check.verdict`).
 
 It runs within a time budget, the oldest check first, and writes only the
 `link_check` field of the rows it checked, so a LinkedIn merge running beside

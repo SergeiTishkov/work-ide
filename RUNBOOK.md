@@ -120,7 +120,7 @@ file live). It:
   too;
 - checks the links of every board but LinkedIn (`tools/link_check.py`) and
   removes from the shortlist any vacancy with a confirmed broken link
-  (404/410) — the counts are in the run log and in `last_link_check` of the
+  (404/410) or the board's own closed sign (`tools/closed_signs.py`) — the counts are in the run log and in `last_link_check` of the
   state file; whether the listed vacancies, LinkedIn's included, are still
   open is the queue's `links` run (`tools/availability.py`, task 0127);
   with `--args '{"read": true}'` it takes the vacancies left without a
