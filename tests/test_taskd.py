@@ -262,6 +262,8 @@ def test_the_commands_of_each_kind():
         "--ai", "--reread", "--since", "2026-10-26"]
     with pytest.raises(ValueError):
         taskd.command(task("ai", args={"reread": True, "since": "2026-10-26; rm"}), python=py)
+    assert taskd.command(task("ai", args={"location_rejects": True, "since": "2026-10-18"}), python=py).argv[-4:] == [
+        "--ai", "--location-rejects", "--since", "2026-10-18"]   # task 0109
     assert taskd.command(task("linkedin"), python=py).argv[-1] == "--linkedin"
     assert taskd.command(task("pipeline", args={"mode": "top"}), python=py).argv[-1] == "--top"
     assert taskd.command(task("pipeline", args={"skip_contracts": True}), python=py).argv[-2:] == [

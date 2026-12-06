@@ -224,8 +224,10 @@ def command(task: dict, *, python: Optional[str] = None, claude: Optional[str] =
                 mode.append("--skip-contracts")
         elif kind == "linkedin" and args.get("staged"):   # merge the kept fetch (task 0135)
             mode = [*mode, "--staged"]
-        elif kind == "ai" and args.get("reread"):   # the owner asked for the re-read (task 0103)
-            mode = [*mode, "--reread"]
+        elif kind == "ai" and (args.get("reread") or args.get("location_rejects")):
+            # the owner asked for the re-read (task 0103), or for the location
+            # rejects' (task 0109)
+            mode = [*mode, "--location-rejects" if args.get("location_rejects") else "--reread"]
             since = args.get("since")
             if since is not None:
                 if not (isinstance(since, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", since)):

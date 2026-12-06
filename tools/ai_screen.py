@@ -597,6 +597,29 @@ def current(record: dict) -> Optional[dict]:
     return screen
 
 
+def location_rejects(vacancies: dict, since: Optional[str] = None) -> list:
+    """The vacancies whose stored answer rejects them on their location
+    alone, to read again under the current prompt (task 0109): a reject with
+    location_ok "no", remote, a job posting, the CV not "no". Not a
+    near-duplicate, not one closed (link_check dead); `since` (YYYY-MM-DD):
+    first seen on or after that day. Only rejects are read again, so a
+    vacancy kept now cannot be lost to the model's drift (task 0100)."""
+    out = []
+    for vid, record in vacancies.items():
+        if record.get("duplicate_of") or (record.get("link_check") or {}).get("status") == "dead":
+            continue
+        if since and (record.get("first_seen") or "") < since:
+            continue
+        answer = current(record)
+        if (answer and answer.get("verdict") == "reject" and answer.get("location_ok") == "no"
+                and answer.get("work_arrangement") == "remote" and answer.get("is_job_posting") is not False
+                and answer.get("cv_fit") != "no" and "location_limit_kind" not in answer):
+            # An answer with location_limit_kind was given under the prompt
+            # that names the limit's words: the program already checks it.
+            out.append(vid)
+    return out
+
+
 def call_model(system_prompt: Path, text: str, *, model: str = MODEL, claude: str = "claude",
                run=subprocess.run, workdir: Optional[str] = None, schema: Optional[dict] = None) -> tuple:
     """One `claude -p` call; returns (structured answer, cost in USD).
@@ -671,7 +694,7 @@ def worklist(vacancies: dict, stored: dict, brief_digest: str, classes=SCREENED_
 def screen(vacancies: dict, prefix: str, brief: str, *, classes=SCREENED_CLASSES,
            limit: Optional[int] = None, stretch_limit: Optional[int] = STRETCH_LIMIT,
            workers: int = WORKERS, call=None, pause=time.sleep, languages=None,
-           reread: bool = False, since: Optional[str] = None) -> dict:
+           reread: bool = False, since: Optional[str] = None, only: Optional[list] = None) -> dict:
     """Screens what needs it and attaches every answer as `_ai_screen`.
     Mutates `vacancies` in place; never raises for one posting: a posting
     whose call failed is sent again (RETRY_ROUNDS), and `errors` counts
@@ -682,7 +705,8 @@ def screen(vacancies: dict, prefix: str, brief: str, *, classes=SCREENED_CLASSES
     call_model and time.sleep (tests). `languages` defaults to the identity's
     profile. `reread` reads again the answers given under another prompt or
     brief, `since` limits that to the vacancies first seen from that day
-    (worklist)."""
+    (worklist). `only`: these vacancy ids are read, and no others, whatever
+    their answers (location_rejects)."""
     call = call or call_model
     import progress
 
@@ -695,7 +719,8 @@ def screen(vacancies: dict, prefix: str, brief: str, *, classes=SCREENED_CLASSES
     digest = brief_hash(brief, languages)
     with db.session() as conn:
         stored = load(conn, prefix)
-    keys = worklist(vacancies, stored, digest, classes, limit, stretch_limit, reread, since)
+    keys = ([vid for vid in only if vid in vacancies] if only is not None
+            else worklist(vacancies, stored, digest, classes, limit, stretch_limit, reread, since))
     stats["considered"] = len(keys)
     lock = threading.Lock()
     limited: list = []   # the UsageLimit that stopped the screen

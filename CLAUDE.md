@@ -307,7 +307,10 @@ The project is succeeding if:
   tokens, and the model's verdicts drift: after a language-only prompt
   change, 30 of 121 kept vacancies came back rejected on other grounds
   (task 0100). The scorer's rescoring of the base is not covered: it costs
-  nothing and every rest run does it.
+  nothing and every rest run does it. A narrower re-read reads only the
+  vacancies the model rejected on location alone, the closed ones left out
+  first (`--args '{"location_rejects": true}'`, task 0109): it reads no kept
+  vacancy, so none can be lost; it too waits for the owner's yes.
 - **The location eval runs only when the remote-within-one-country rules
   change.** `tools/ai_eval.py` sends a fixed set of labelled postings to the
   screening model and counts the fitting ones it loses and the limited ones

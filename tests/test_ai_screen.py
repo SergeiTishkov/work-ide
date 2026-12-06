@@ -363,3 +363,45 @@ def test_an_answer_is_saved_as_it_comes_so_a_cut_off_run_keeps_what_it_paid_for(
         asked.append(1) or ({"is_job_posting": True, "work_arrangement": "remote", "location_ok": "yes",
                              "role_fit": "good", "verdict": "keep", "reason": "remote"}, 0.001)), workers=1)
     assert again["screened"] == 1 and len(asked) == 1, "only the one left is asked"
+
+
+def _attach(record, **answer):
+    record["_ai_screen"] = {"text_hash": ai_screen.text_hash(record), "is_job_posting": True,
+                            "work_arrangement": "remote", "cv_fit": "fits", **answer}
+    return record
+
+
+def test_the_location_rejects_are_those_the_location_alone_turned_down():
+    v = {
+        "loc": _attach(_record("loc"), verdict="reject", location_ok="no"),
+        "old": _attach(_record("old"), verdict="reject", location_ok="no"),
+        "kept": _attach(_record("kept"), verdict="keep", location_ok="unclear"),
+        "cv": _attach(_record("cv"), verdict="reject", location_ok="no", cv_fit="no"),
+        "hybrid": _attach(_record("hybrid"), verdict="reject", location_ok="no", work_arrangement="hybrid"),
+        "new_prompt": _attach(_record("new_prompt"), verdict="reject", location_ok="no",
+                              location_limit="US only", location_limit_kind="country_or_region"),
+        "closed": _attach(_record("closed"), verdict="reject", location_ok="no"),
+        "dup": _attach(_record("dup"), verdict="reject", location_ok="no"),
+        "stale": _record("stale"),
+    }
+    v["stale"]["_ai_screen"] = {"text_hash": "another text", "verdict": "reject", "location_ok": "no",
+                                "work_arrangement": "remote"}
+    v["closed"]["link_check"] = {"status": "dead"}
+    v["dup"]["duplicate_of"] = "loc"
+    for vid, record in v.items():
+        record["first_seen"] = "2026-10-01" if vid == "old" else "2026-11-01"
+    assert ai_screen.location_rejects(v) == ["loc", "old"]
+    assert ai_screen.location_rejects(v, since="2026-10-26") == ["loc"]
+
+
+def test_only_the_named_vacancies_are_read(isolated_data_dir):
+    vacancies = {"a": _record("a"), "b": _record("b"), "c": _record("c")}
+    asked = []
+
+    def call(system_prompt, text, workdir=None):
+        asked.append(text)
+        return {"is_job_posting": True, "work_arrangement": "remote", "location_ok": "yes",
+                "role_fit": "good", "verdict": "keep", "reason": "ok"}, 0.0
+    stats = ai_screen.screen(vacancies, "ftf", "a .NET engineer", call=call, only=["b", "gone"])
+    assert stats["screened"] == 1 and len(asked) == 1
+    assert ai_screen.current(vacancies["b"]) and not ai_screen.current(vacancies["a"])

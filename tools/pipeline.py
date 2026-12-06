@@ -1181,6 +1181,58 @@ def run_ai(reread: bool = False, since: Optional[str] = None) -> dict:
             "collected": "nothing: the AI run fetches nothing"}
 
 
+# The open-check's budget in the re-read of the location rejects: about 460
+# vacancies on 2026-12-07, half of them LinkedIn at its pace (2-3 s each).
+REREAD_REJECTS_MINUTES = 120
+
+
+def run_reread_location_rejects(since: Optional[str] = None,
+                                minutes: float = REREAD_REJECTS_MINUTES) -> dict:
+    """The vacancies the screening model rejected on location alone, read
+    again under the current prompt, the closed ones first left out (the
+    owner, 2026-12-07, task 0109): ai_screen.location_rejects, checked open
+    or closed by tools/availability.py; those not found closed (open, or
+    unknown: a 429 is not "closed") are read again; then they are rescored
+    and a "rebuild" selection recorded. Only rejects are read, so no kept
+    vacancy can be lost. Queued with taskq.py add ai --args
+    '{"location_rejects": true, "since": "YYYY-MM-DD"}' on the owner's yes."""
+    vacancies, companies, state = _load()
+    criteria, profile = score.load_criteria(), score.load_profile()
+    rejects = [vacancies[vid] for vid in ai_screen.location_rejects(vacancies, since)]
+    with progress.stage(f"check that the location rejects are open "
+                        f"({progress.number(len(rejects))} rejects)") as st:
+        stats = availability.check(rejects, minutes=minutes)
+        availability.save(stats.pop("changed"))
+        st.note = availability.note(stats)
+    state["last_link_check"] = stats
+    alive = [v["id"] for v in rejects if (v.get("link_check") or {}).get("status") != "dead"]
+    state["last_location_reread"] = {"rejects": len(rejects), "closed": len(rejects) - len(alive),
+                                     "read_again": len(alive), "since": since, "at": kb.now_iso()}
+    global AI_LIMIT
+    screened = False
+    if AI_LIMIT is None and alive:
+        try:
+            with progress.stage(f"AI read of the open rejects ({progress.number(len(alive))})") as st:
+                ai_stats = ai_screen.screen(vacancies, common.ACTIVE_IDENTITY,
+                                            ai_brief.load(common.ACTIVE_IDENTITY), only=alive)
+                st.note = _stats_note(ai_stats)
+            state["last_ai_screen"] = {**ai_stats, "at": kb.now_iso()}
+            screened = bool(ai_stats.get("screened"))
+        except ai_limit.UsageLimit as exc:
+            AI_LIMIT = exc
+            ai_stats = getattr(exc, "stats", None) or {}
+            state["last_ai_screen"] = {**ai_stats, "error": str(exc), "ai_limit": exc.when(), "at": kb.now_iso()}
+            screened = bool(ai_stats.get("screened"))
+    if screened:
+        top = {vid: vacancies[vid] for vid in alive}
+        with progress.stage(f"rescore the read rejects ({progress.number(len(top))})"):
+            rescore_all(top, criteria, profile, companies)
+    selection_id = _save_and_select(vacancies, companies, state, "rebuild")
+    return {"new_vacancies": 0, "total_in_kb": len(vacancies), "selection_id": selection_id,
+            "location_rejects": state["last_location_reread"],
+            "links": availability.note(stats), "collected": "nothing: the re-read fetches nothing"}
+
+
 def run_links(minutes: float = availability.DEFAULT_MINUTES) -> dict:
     """The vacancies the app shows checked again, open or closed (task 0127; a
     schedule's "re-check of the shortlist's links", task 0061): see
@@ -1322,6 +1374,8 @@ def run_unread(minutes: float = UNREAD_MINUTES) -> dict:
 
 
 def _run_mode(args, staged: Optional[dict]) -> dict:
+    if args.ai and args.location_rejects:
+        return run_reread_location_rejects(since=args.since)
     if args.ai:
         return run_ai(reread=args.reread, since=args.since)
     if args.links and args.read:
@@ -1378,17 +1432,26 @@ def main() -> None:
     parser.add_argument("--reread", action="store_true",
                         help="with --ai: read again the answers given under another prompt or brief "
                              "(only when the owner asked for it, task 0103)")
+    parser.add_argument("--location-rejects", action="store_true",
+                        help="with --ai: the location rejects checked open and the open ones read "
+                             "again (see run_reread_location_rejects; only when the owner asked "
+                             "for it, task 0109)")
     parser.add_argument("--since", metavar="YYYY-MM-DD",
-                        help="with --reread: only the vacancies first seen on or after that day")
+                        help="with --reread or --location-rejects: only the vacancies first seen "
+                             "on or after that day")
     args = parser.parse_args()
     if args.reread and not args.ai:
         parser.error("--reread goes with --ai")
+    if args.location_rejects and not args.ai:
+        parser.error("--location-rejects goes with --ai")
+    if args.location_rejects and args.reread:
+        parser.error("--location-rejects and --reread are two different re-reads")
     if args.read and not args.links:
         parser.error("--read goes with --links")
     if args.staged and not args.linkedin:
         parser.error("--staged goes with --linkedin")
-    if args.since and not args.reread:
-        parser.error("--since goes with --reread")
+    if args.since and not (args.reread or args.location_rejects):
+        parser.error("--since goes with --reread or --location-rejects")
     if args.since and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", args.since):
         parser.error("--since is a date, YYYY-MM-DD")
     AI_READ_RUN = bool(args.ai)
