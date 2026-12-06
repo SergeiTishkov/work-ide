@@ -313,6 +313,11 @@ _EXCLUSION_RE = re.compile(r"\b(?:unable|cannot|can t|not able|do not|don t|will
                            r".{0,60}\b(?:accept|consider|process|hire|employ|engage|work with)\w*\b"
                            r".{0,80}\b(?:located|based|residing|living|residents?|from)\b")
 _NOT_EXCLUSION_RE = re.compile(r"\b(?:outside|other than|except|only|beyond|elsewhere)\b")
+# The person asked to be in a place: "you must be located in", "this role
+# will be based in". Not "we are based in" (the company's address).
+_PLACE_REQUIRED_RE = re.compile(
+    r"\b(?:must|need to|needs to|required to|should)(?: be)? (?:based|located|resid\w*|liv\w*) in\b"
+    r"|\b(?:role|position|job|you|candidates?|applicants?) (?:will be|is|are|must be) (?:based|located) in\b")
 _RIGHTS_RE = re.compile(r"\b(?:eu|eea|european union|schengen|citizens?\w*|permits?|visa|right to work"
                         r"|authori[sz]\w*|work rights?|passport)\b", re.I)
 
@@ -346,8 +351,14 @@ def location_limit_holds(screen: Optional[dict], message_text: str, context: Opt
     if kind is None:
         return True
     raw = str(screen.get("location_limit") or "")
-    # A quote joined with "..." or ";" is several pieces of the text.
-    pieces = [x for x in (_plain(p) for p in re.split(r"\.\.\.|…|;", raw)) if x]
+    # A quote joined with "...", ";" or between sentences is several pieces
+    # of the text: "... based in the Netherlands. Remote-first flexibility:"
+    # skipped the posting's next sentence (2026-12-06).
+    pieces = [x for x in (_plain(p) for p in re.split(r"\.\.\.|…|;|(?<=\w)\.\s+(?=[A-Z])", raw)) if x]
+    if kind in NOT_LIMITS and _PLACE_REQUIRED_RE.search(_plain(raw)):
+        # "This remote role will be based in the East US (EST)" answered as a
+        # place named: the words ask the person to be there.
+        kind = "country_or_region"
     lines = message_text.split("\n")
     board = next((line[len(REMOTE_FROM_LINE):] for line in lines if line.startswith(REMOTE_FROM_LINE)), None)
     own = _plain("\n".join(line for line in lines
@@ -388,6 +399,82 @@ def _text_names_region(own_text: str, context: dict) -> bool:
     pattern = (r"\b(?:anywhere|remote(?:ly)?|work(?:ing)?|based|hire|hiring)\s+(?:in|across|within|from)\s+"
                r"(?:anywhere\s+in\s+)?(?:the\s+)?(?:" + "|".join(regions) + r")\b")
     return bool(re.search(pattern, own_text))
+
+
+# Words that open a posting to people abroad (on _plain text). With any of
+# them the program does not refuse on its own: stated_limit leaves the
+# posting to the model.
+_OPEN_RE = re.compile(
+    r"\b(?:anywhere in the world|anywhere between|worldwide|world wide|globally|global remote|remote global"
+    r"|global team|any country|all countries|international(?:ly)?|employer of record|eor|deel|remote com"
+    r"|oyster|outside (?:the )?(?:us|u s|uk|united states|united kingdom)|across (?:time ?zones|the globe)"
+    r"|primarily|contractors? (?:from|in) (?:other|any))\b")
+# UK and Australian security vetting by level: "SC cleared", "eligible for
+# SC", "active DV clearance".
+_CLEARANCE_RE = re.compile(
+    r"\b(?:sc|dv|ctc|nv1|nv2) (?:cleared|clearance|eligible|eligibility|vetted|vetting)\b"
+    r"|\b(?:eligible|able|ability) (?:for|to obtain|to gain|to achieve|to get) (?:sc|dv)\b"
+    r"|\b(?:active|current|valid) (?:sc |dv )?security clearance\b|\b(?:active|current|valid) (?:sc|dv) clearance\b")
+_NOT_REQUIRED_RE = re.compile(r"\bnot (?:required|needed|necessary|essential)\b|\bno (?:clearance|need)\b")
+
+
+@lru_cache(maxsize=4)
+def _remote_in_country_re(exclude: tuple):
+    """'remote across the UK', 'a remote role in Canada', 'remote-first
+    within the US': remote work tied to one country in words, for every
+    country of config/derivation/countries.yaml but the `exclude`d (the
+    person's own: "remote within Georgia" is mostly the US state). Not when
+    another place follows ("remote in the US or Europe")."""
+    import places
+
+    names = sorted({_plain(n) for n in places._table()["names"]} - {_plain(x) for x in exclude} - {""},
+                   key=len, reverse=True)
+    return re.compile(
+        r"\bremote(?:ly)?(?: first)?(?: working| work| role| position| job)? "
+        r"(?:across|within|throughout|anywhere in|from anywhere in|in|from) (?:the )?"
+        r"(?:" + "|".join(re.escape(n) for n in names) + r")\b"
+        r"(?! (?:or|and|plus|europe|emea|eu|time|hours|business hours|timezones?)\b)")
+
+
+def stated_limit(message_text: str, context: Optional[dict] = None) -> Optional[dict]:
+    """A location limit the program reads in the posting itself, whatever
+    the model answered (task 0109): Haiku kept postings saying "Inside
+    IR35", "SC Eligible", "remote-first across the UK" and boards' lists
+    without the person's place, the prompt naming them. Returns {"rule",
+    "words"} or None.
+    - the board's "remote work allowed from" list with no place that holds
+      the person (`context["reaches"]`);
+    - "inside IR35" (pay through UK payroll; the owner, 2026-12-06), unless
+      "outside IR35" is offered too;
+    - a security vetting level (SC, DV, NV1), unless "not required";
+    - remote work within one country in words, unless a preference.
+    None when the employer's text (title and text, not the board's fields)
+    has any word of hiring abroad (_OPEN_RE) or opens the work to a region
+    holding the person."""
+    context = context or {}
+    lines = str(message_text or "").split("\n")
+    board = next((line[len(REMOTE_FROM_LINE):] for line in lines if line.startswith(REMOTE_FROM_LINE)), None)
+    own = _plain("\n".join(line for line in lines
+                           if not any(line.startswith(k + ": ") for k in _HEADER_KEYS)
+                           and not line.startswith("time-zone window")
+                           and not line.startswith(REMOTE_FROM_LINE)))
+    if not own or _OPEN_RE.search(own) or _text_names_region(own, context):
+        return None
+    if board is not None and board.strip() and not _names_any(board, context.get("reaches")):
+        return {"rule": "board_list", "words": board.strip()[:200]}
+
+    def around(m, width=60):
+        return own[max(0, m.start() - width): m.end() + width]
+    if "inside ir35" in own and "outside ir35" not in own:
+        return {"rule": "inside_ir35", "words": "inside IR35"}
+    for m in _CLEARANCE_RE.finditer(own):
+        if not (_NOT_REQUIRED_RE.search(around(m)) or _NOT_A_LIMIT_RE.search(around(m))):
+            return {"rule": "clearance", "words": m.group(0)}
+    exclude = tuple(x for x in (context.get("country"),) if x)
+    for m in _remote_in_country_re(exclude).finditer(own):
+        if not _NOT_A_LIMIT_RE.search(around(m)):
+            return {"rule": "remote_in_country", "words": m.group(0)}
+    return None
 
 
 def location_no_lifted(screen: Optional[dict], message_text: str, context: Optional[dict] = None) -> bool:

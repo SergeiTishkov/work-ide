@@ -77,9 +77,12 @@ def load_cases(path: Path, split: str = "dev") -> list:
 def removed(answer: Optional[dict], message: str = "", context: Optional[dict] = None) -> bool:
     """The pipeline drops it for its location: a reject whose location "no"
     stands after the program's check (ai_screen.location_limit_holds, with
-    the person's `context`, ai_screen.location_context)."""
-    return (bool(answer) and answer.get("verdict") == "reject"
-            and ai_screen.location_limit_holds(answer, message, context))
+    the person's `context`, ai_screen.location_context), or any answer to a
+    posting the program refuses on its own words (ai_screen.stated_limit)."""
+    if not answer:
+        return False
+    return ((answer.get("verdict") == "reject" and ai_screen.location_limit_holds(answer, message, context))
+            or ai_screen.stated_limit(message, context) is not None)
 
 
 def totals(rows: list, messages: Optional[dict] = None, context: Optional[dict] = None) -> dict:

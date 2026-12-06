@@ -3051,12 +3051,20 @@ def score_vacancy(vacancy: dict, criteria: Optional[dict] = None, profile: Optio
     # take as a limit (a preference, a place named in the location field, a
     # region or hours the person is in) is lifted (task 0109): Haiku
     # rejected a third of the fitting remote postings for a named place.
+    location_context = ai_screen.location_context(criteria, profile)
     location_lifted = rejected_by_model and ai_screen.location_no_lifted(
-        screen, ai_screen.model_message(vacancy), ai_screen.location_context(criteria, profile))
+        screen, ai_screen.model_message(vacancy), location_context)
     if location_lifted:
         rejected_by_model = False
     if rejected_by_model:
         dealbreakers.append(f"ai: {(screen.get('reason') or 'the screening model turned it down').strip()}")
+    # A limit the program reads in the posting's own words ("Inside IR35",
+    # "SC cleared", "remote across the UK", a board's list without the
+    # person's place) refuses whatever the model answered (task 0109).
+    stated = ai_screen.stated_limit(ai_screen.model_message(vacancy), location_context) if screen else None
+    if stated and not rejected_by_model:
+        dealbreakers.append(f"ai: location: {stated['rule']}: {stated['words']}")
+        rejected_by_model = True
     # The languages the model named against the person's (task 0084): the
     # program decides, whatever the model's verdict.
     language_refused = ai_screen.language_refusal(screen, ai_screen.person_languages(profile))
@@ -3236,6 +3244,7 @@ def score_vacancy(vacancy: dict, criteria: Optional[dict] = None, profile: Optio
                                                    "required_languages", "location_limit",
                                                    "location_limit_kind")}
                        | ({"location_no_lifted": True} if location_lifted else {})
+                       | ({"location_stated_limit": stated} if stated else {})
                       if screen else {}),
         "raw_total_before_clamp": raw_total,
     }

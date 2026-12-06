@@ -158,5 +158,49 @@ def test_an_answer_without_the_limit_fields_keeps_its_no():
 def test_the_totals_apply_the_program_check():
     rows = [{"id": "k", "kind": "keep", "repeat": 0, "answer": _no("preference", "Boston-based")},
             {"id": "r", "kind": "refuse", "repeat": 0, "answer": _no("country_or_region", "We hire in Canada only")}]
-    t = ai_eval.totals(rows, {"k": MESSAGE, "r": MESSAGE})
+    no_board = MESSAGE.replace("remote work allowed from (the board says): USA\n", "")
+    t = ai_eval.totals(rows, {"k": no_board, "r": no_board})
     assert t["lost"] == "0/1" and t["caught"] == "1/1"
+    t = ai_eval.totals(rows, {"k": MESSAGE, "r": no_board})
+    assert t["lost"] == "1/1", "the board's list without the person's place refuses whatever the model said"
+
+
+def test_the_program_refuses_a_limit_in_the_posting_s_own_words():
+    context = {**GEORGIA, "country": "georgia"}
+
+    def limit(text, board=None):
+        head = "title: Senior .NET Engineer\nlocation: London\n"
+        if board is not None:
+            head += f"remote work allowed from (the board says): {board}\n"
+        found = ai_screen.stated_limit(head + "\ntext:\n" + text, context)
+        return found and found["rule"]
+    assert limit("A remote role.", board="Brazil") == "board_list"
+    assert not limit("A remote role.", board="Europe,  Ukraine"), "the person's region"
+    assert not limit("Work from anywhere in the world.", board="USA"), "words of hiring abroad"
+    assert not limit("Remote from anywhere in Europe.", board="Poland"), "the text opens the region"
+    assert limit("Contract, Inside IR35, remote.") == "inside_ir35"
+    assert not limit("Inside or outside IR35, remote.")
+    assert limit("Remote - SC Eligible. Lead engineer.") == "clearance"
+    assert limit("You must hold active DV clearance.") == "clearance"
+    assert not limit("SC clearance not required.")
+    assert limit("A remote-first company, working across the UK.") is None, "not 'remote ... across'"
+    assert limit("Remote-first working across the UK.") == "remote_in_country"
+    assert limit("This is a remote role in Canada.") == "remote_in_country"
+    assert not limit("Remote in the US or Europe.")
+    assert not limit("Remote within Georgia."), "the person's country: mostly the US state"
+    assert not limit("Remote across the UK preferred.")
+    assert not limit("Remote across the UK; we hire internationally through Deel.")
+    assert not limit("Remote in US time zones.")
+
+
+def test_a_quote_asking_the_person_to_be_somewhere_is_a_limit_whatever_its_kind():
+    text = MESSAGE + " This remote role will be based in the East US (EST). We are based in Austin."
+    assert ai_screen.location_limit_holds(
+        _no("place_named", "This remote role will be based in the East US (EST)"), text)
+    assert not ai_screen.location_limit_holds(_no("place_named", "We are based in Austin"), text)
+
+
+def test_a_quote_of_two_sentences_is_found_sentence_by_sentence():
+    text = MESSAGE + " Remote-first flexibility: work remotely from Canada."
+    two = "We hire in Canada only. Remote-first flexibility: work remotely from Canada"
+    assert ai_screen.location_limit_holds(_no("country_or_region", two), text)
