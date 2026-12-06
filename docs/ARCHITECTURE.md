@@ -936,7 +936,9 @@ run started by the agent or a terminal. Decided with the owner, 2026-10-21
   app.
 - **Reliability.** Task Scheduler starts the workers at boot and sign-in
   and restarts a failed one every minute; one worker per role; each beats
-  every 2 s. A task whose worker stopped beating for 45 s is queued again,
+  every 2 s. A worker with no task going ends when a tools/ file it runs
+  changed since it loaded it, and starts again with the current code
+  (task 0110). A task whose worker stopped beating for 45 s is queued again,
   failed after three tries; a run started by hand whose process is gone
   ends "interrupted". After a gap of more than 30 s between two beats (the
   machine slept) no task of another worker is declared dead for a minute:

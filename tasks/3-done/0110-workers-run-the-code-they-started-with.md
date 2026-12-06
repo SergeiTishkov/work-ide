@@ -20,8 +20,15 @@ desktop worker (since 2026-11-17) predate `{"read": true}` for `links`
 read (#303) would have run as a plain link check and was stopped; the
 merge of the kept LinkedIn fetch waits for a restart (emergency.md).
 
+Again on 2026-12-07: both workers (since 2026-12-05) predate
+`{"location_rejects": true}` (task 0109); task 350 ran as a plain
+`pipeline.py --ai` and was stopped. A Task Scheduler End/Run did not stop
+the venv launcher's child Python, and the owner ended the processes by hand.
+The owner asked for the workers to restart by themselves.
+
 The pipeline itself starts as a new process for each task and runs the
 current code; only what the worker computes in its own process is stale.
 
 ## Items
-- TO DO - Decide with the owner: the worker exits when its own source files changed since it started (Task Scheduler starts it again within five minutes), or `command()` moves to a child process, or the worker logs the commit it runs
+- DONE - The owner decided (2026-12-07): the worker restarts by itself when its code changed
+- DONE - A worker with no task going ends when a tools/ file it runs changed since it loaded it (`OwnCode`), before it takes the next task; Task Scheduler (every five minutes) or the app (`schtasks /Run` within half a minute) starts it again; tests

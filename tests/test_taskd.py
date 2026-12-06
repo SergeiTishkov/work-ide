@@ -580,3 +580,63 @@ def test_a_cv_revised_after_a_review_gets_the_reviews_file():
                 task("cv", vacancy_id="abc", args={"review": {"misses": []}})):
         with pytest.raises(ValueError):
             taskd.command(bad, python=py)
+
+
+def test_own_code_names_a_tools_file_changed_since_it_was_seen(tmp_path, monkeypatch):
+    """Task 0110."""
+    source = tmp_path / "some_tool.py"
+    source.write_text("X = 1\n", encoding="utf-8")
+    module = type(sys)("some_tool")
+    module.__file__ = str(source)
+    monkeypatch.setitem(sys.modules, "some_tool", module)
+    own = taskd.OwnCode(root=tmp_path)
+    assert own.changed() is None and own.changed() is None
+    stamp = source.stat().st_mtime_ns
+    os.utime(source, ns=(stamp + 1_000_000_000, stamp + 1_000_000_000))
+    assert own.changed() == "some_tool.py"
+    source.unlink()
+    assert own.changed() == "some_tool.py"
+
+
+def test_own_code_reads_only_tools_files():
+    own = taskd.OwnCode()
+    own.changed()
+    assert "taskd.py" in own.seen and "taskq.py" in own.seen
+    assert all(name.endswith(".py") for name in own.seen) and "pytest.py" not in own.seen
+
+
+def test_a_worker_ends_when_its_code_changed_and_not_while_a_task_runs(isolated_data_dir, monkeypatch):
+    """Task 0110: Task Scheduler starts it again with the current code."""
+    passes = []
+
+    class Worker:
+        def __init__(self, role, caps, note="", say=None):
+            self.role, self.capabilities, self.pid = role, list(caps), 1
+            self.running = {}
+
+        def register(self):
+            passes.append("register")
+
+        def unregister(self):
+            passes.append("unregister")
+
+        def tick(self):
+            passes.append("tick")
+            # a task runs for the first three passes
+            self.running = {1: object()} if passes.count("tick") < 3 else {}
+
+    class Code:
+        def changed(self):
+            passes.append("look")
+            # the snapshot and the first look see nothing new; later the code changed
+            return "taskd.py" if passes.count("look") > 2 else None
+
+    said = []
+    monkeypatch.setattr(taskd, "Worker", Worker)
+    monkeypatch.setattr(taskd, "capabilities_of", lambda role, say: (["desktop"], ""))
+    monkeypatch.setattr(taskd, "_say_into", lambda role: said.append)
+    monkeypatch.setattr(taskd.time, "sleep", lambda s: None)
+    assert taskd.run("desktop", own_code=Code()) == 0
+    # no look while the task runs; the first look after it ends ends the worker
+    assert passes == ["register", "look", "look", "tick", "tick", "tick", "look", "unregister"]
+    assert "taskd.py changed since it started" in said[-1]

@@ -22,6 +22,16 @@ desktop     at the owner's sign-in, in the owner's session. Runs what needs
             2026-10-21: "if AI does not work without signing in, let it wait
             for the sign-in").
 
+A WORKER RUNS THE CODE OF THE REPOSITORY (task 0110). A worker is one long
+process: it builds each task's command with the code it loaded. Three times
+(2026-11-02, 2026-11-20, 2026-12-07) a task the owner asked for ran as
+another one because the worker predated the change that taught command() its
+arguments, and the workers were restarted by hand. Now a worker with no task
+going ends when a file of tools/ it runs has changed since it loaded it
+(OwnCode), before it takes the next task; Task Scheduler starts it again,
+with the current code, within five minutes. A task's own process always
+started with the current code.
+
 Task Scheduler restarts a worker that exits with an error (every minute)
 and starts it again every five minutes if it is not running; one worker of a
 role runs at a time (its row in `workers`, refreshed every POLL_SECONDS).
@@ -773,7 +783,33 @@ def idle(conn) -> bool:
     return conn.execute("SELECT 1 FROM tasks WHERE state IN ('queued', 'running') LIMIT 1").fetchone() is None
 
 
-def run(role: str, idle_exit: Optional[float] = None) -> int:
+class OwnCode:
+    """The files of tools/ this process runs, each with its modification time
+    when first seen (a module imported later is seen when imported)."""
+
+    def __init__(self, root: Path = Path(__file__).resolve().parent):
+        self.root = root
+        self.seen: Dict[str, int] = {}
+
+    def changed(self) -> Optional[str]:
+        """The name of the first file changed or gone since it was seen, else None."""
+        for module in list(sys.modules.values()):
+            path = getattr(module, "__file__", None)
+            if not path or not path.endswith(".py"):
+                continue
+            file = Path(path).resolve()
+            if file.parent != self.root:
+                continue
+            try:
+                stamp = file.stat().st_mtime_ns
+            except OSError:
+                return file.name
+            if self.seen.setdefault(file.name, stamp) != stamp:
+                return file.name
+        return None
+
+
+def run(role: str, idle_exit: Optional[float] = None, own_code: Optional[OwnCode] = None) -> int:
     """idle_exit: end after this many seconds with nothing queued or going
     (a worker the app started itself, while Task Scheduler has none)."""
     say = _say_into(role)
@@ -785,10 +821,19 @@ def run(role: str, idle_exit: Optional[float] = None) -> int:
         say(str(exc))
         return 0
     say(f"{role} worker started: pid {worker.pid}, session {session_id()}, can: {', '.join(caps) or 'nothing'}")
+    own_code = own_code or OwnCode()
+    own_code.changed()
     reprobe_at = time.time() + 3600
     idle_since = time.monotonic()
     try:
         while True:
+            if not worker.running:
+                stale = own_code.changed()
+                if stale:
+                    worker.unregister()
+                    say(f"{role} worker ends: {stale} changed since it started; "
+                        "Task Scheduler starts it again with the current code")
+                    return 0
             worker.tick()
             if idle_exit is not None:
                 with taskq.session() as conn:
