@@ -270,22 +270,11 @@ def load_profile(prefix: Optional[str] = None) -> dict:
 
 
 def _build_user_agent(prefix: str, profile: dict) -> str:
-    """The User-Agent, with the identity's contact when it has one.
-
-    The contact comes from the identity's own profile, which is outside git.
-    An empty value is not an error: the
-    project runs without a contact and doctor warns about it.
-    """
-    contact = ((profile.get("contact") or {}).get("user_agent_contact") or "").strip()
-
-    if contact:
-        return (
-            "Mozilla/5.0 (compatible; WorkIdeJobResearchBot/1.0; "
-            f"contact: {contact}; purpose: personal job search research)"
-        )
+    """Return a Chrome on iPad User-Agent string."""
     return (
-        "Mozilla/5.0 (compatible; WorkIdeJobResearchBot/1.0; "
-        "purpose: personal job search research)"
+        "Mozilla/5.0 (iPad; CPU OS 18_7 like Mac OS X) "
+        "AppleWebKit/605.1.15 (KHTML, like Gecko) "
+        "CriOS/159.0.8154.57 Mobile/15E148 Safari/604.1"
     )
 
 

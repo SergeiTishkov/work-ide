@@ -8,8 +8,8 @@ The LinkedIn walk of 2026-12-05 ran about 20 hours for 106 of 189 pairs;
 58 pairs stopped at 100 results and were split into 198 narrower queries.
 docs/sources/linkedin.md and `RESULTS_CEILING` say the guest search serves
 at most 100 results per query. The owner saw it serve past 100 by hand. The
-measurements below (the fetcher's own request and User-Agent, 10-15 s
-apart) show the ceiling is real but not fixed, and which way of reading
+measurements below (the fetcher's own requests, 10-15 s apart) show the
+ceiling is real but not fixed, and which way of reading
 past it brings the most vacancies per request.
 
 ### What the guest search does (measured 2026-12-06 and 2026-12-07)

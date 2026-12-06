@@ -219,7 +219,8 @@ def test_activation_binds_all_paths(tmp_path):
         assert common.DB_PATH == tmp_path / "workide.sqlite"
         assert common.RAW_DIR == tmp_path / "raw"
         assert common.STATE_PATH.name == "ftf_state.json"
-        assert common.USER_AGENT and "WorkIdeJobResearchBot" in common.USER_AGENT
+        assert common.USER_AGENT and "CriOS/" in common.USER_AGENT
+        assert "(iPad;" in common.USER_AGENT
     finally:
         common.activate_identity("ftf", allow_fixture=True)
 

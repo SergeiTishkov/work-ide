@@ -22,13 +22,6 @@ identity:
   abbreviation: "<PREFIX> = <expansion, or what the name means>"
   created_at: "<YYYY-MM-DD>"
 
-contact:
-  # The contact in the User-Agent.
-  #   "you@mail.com" -> right here (it will reach the shared repository!)
-  #   null           -> no contact (doctor will warn)
-  #
-  user_agent_contact: ""   # your address; filled in in the local identity
-
 # ==== PERSONAL AND SHARED ====
 #
 # Personal values live in your local identity, outside git; the template holds

@@ -132,17 +132,6 @@ answers:
     answer: null
     drives: ["profile.owner.years_experience", "profile.owner.role"]
 
-  - id: person.contact
-    personal: true   # the answer goes into the local identity, not here
-    tier: later
-    q: >
-      A contact for the bot's User-Agent (so a site's owner can tell who is
-      visiting). Put it in the shared repository, in your local identity, or
-      leave it out altogether?
-    answer: null
-    default: "in the local identity"
-    drives: ["profile.contact.user_agent_contact"]
-
   # --- §2 Residency: it generates ALL the geography logic -------------------
   - id: residency.country
     personal: true   # the answer goes into the local identity, not here

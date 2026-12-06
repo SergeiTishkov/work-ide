@@ -184,10 +184,6 @@ at once. When they want it, write `cv.auto` into the local profile
 is a call to the model and takes minutes, so broad filters on a large
 backlog mean a long queue after the next collection. "No" is a full answer.
 
-If the person has an email address to use in the User-Agent, put it in their
-`<prefix>_profile.yaml` under `contact.user_agent_contact`. The address stays
-outside the shared repository.
-
 ## Step 6. Check
 
 ```bash

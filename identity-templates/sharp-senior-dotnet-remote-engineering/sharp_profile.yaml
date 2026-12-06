@@ -22,11 +22,6 @@ identity:
     The higher the score (0-100), the more likely the employer can hire you
     remotely, the better you fit the role, and the higher the pay.
 
-contact:
-  # The contact in the User-Agent. The template sets no value: an address is
-  # personal. It is filled in in the local identity, which is outside git.
-  user_agent_contact: ""
-
 # ==== PERSONAL: the values live in the local identity, outside git ====
 #
 # This folder is in the shared repository and describes a SEARCH, not a person.

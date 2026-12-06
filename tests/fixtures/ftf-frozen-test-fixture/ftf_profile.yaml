@@ -22,11 +22,6 @@ identity:
     The test fixture's scale — it calibrates the tests and is shown to nobody.
   frozen: true
 
-contact:
-  # A fixture has no live person and needs no contact: network calls in the
-  # tests are mocked.
-  user_agent_contact: null
-
 owner:
   name: "Test Person"
   role: "Senior Software Engineer (.NET / C#)"
