@@ -216,6 +216,8 @@ office" and "Location: EU", both keep to either by the owner's rules.
   of hiring abroad stops them), checked on the 109 postings of the
   application funnel: one hit, an inside-IR35 contract applied to on
   2026-10-16, before the owner's IR35 rule.
+  The owner, 2026-12-07: the rule stays; an application is not proof a
+  posting fits (some are sent at random, some in hope).
 - r6 (whole set, once): r5 plus "read to the end before yes" and "copy
   one passage character for character, the employer's text over the
   location field". Dev: lost 0/94, caught 118/127 (92.9%), either
