@@ -156,6 +156,250 @@ def model_message(record: dict) -> str:
     return f"time-zone window, checked by a program: {fact}\n" + message(record)
 
 
+# The kinds of location limit the model may name (task 0109). On these the
+# program, not the model, keeps a "no": a preference, a place named with no
+# limit in words and a time zone the program found inside the window are
+# not limits, whatever the model concluded from them.
+LIMIT_KINDS = ("none", "place_named", "preference", "country_or_region", "work_authorization",
+               "time_zone", "payroll_benefits", "clearance", "other")
+NOT_LIMITS = ("none", "place_named", "preference")
+# The lines of the message that are the board's facts, not the employer's
+# words. Not the title ("Remote NL/UK Based" is the employer's) and not the
+# board's "remote work allowed from" (judged on its own).
+_HEADER_KEYS = ("company", "location", "board", "url", "tags", "salary",
+                "workplace type the board declares", "employment types")
+
+
+def _plain(text: str) -> str:
+    return re.sub(r"\W+", " ", str(text or "").lower()).strip()
+
+
+_ZONE_NAMES = {"gmt": 0, "utc": 0, "wet": 0, "bst": 1, "cet": 1, "cest": 2, "european": 1,
+               "eet": 2, "eest": 3, "et": -5, "est": -5, "edt": -4, "eastern": -5, "ct": -6,
+               "cst": -6, "cdt": -5, "central time": -6, "mt": -7, "mst": -7, "pt": -8, "pst": -8,
+               "pdt": -7, "pacific": -8, "aest": 10, "aedt": 11, "sgt": 8,
+               # a working week named by a country: "our Saudi Arabia schedule"
+               "saudi": 3, "ksa": 3, "gst": 4, "gulf": 4, "dubai": 4, "uae": 4, "israel": 2}
+_ZONE_RE = re.compile(r"\b(?:utc|gmt)\s*([+\-−–])\s*(\d{1,2})(?::?\d{2})?\b|\b("
+                      + "|".join(sorted((re.escape(k) for k in _ZONE_NAMES), key=len, reverse=True))
+                      + r")\b")
+# "US hours", "US business hours": a zone with no offset to check.
+_US_HOURS_RE = re.compile(r"\b(?:us|u\.s\.|american|north american)\s+(?:business\s+|working\s+)?hours\b")
+
+
+def _zones(text: str) -> Optional[list]:
+    """The UTC offsets a quote names; None when it names hours with no
+    offset to check ("US hours")."""
+    low = str(text or "").lower()
+    if _US_HOURS_RE.search(low):
+        return None
+    out = []
+    for sign, hours, name in _ZONE_RE.findall(low):
+        if name:
+            out.append(_ZONE_NAMES[name])
+        else:
+            out.append(-int(hours) if sign != "+" else int(hours))
+    return out
+
+
+def time_zone_reachable(quote: str, utc_offset: Optional[int]) -> bool:
+    """Whether the hours a quote asks for are hours the person can keep,
+    working from 07:00 to 24:00 at `utc_offset`: a full business day in a
+    zone from 6 hours behind theirs (its 09:00-18:00 ends by their midnight)
+    to 3 ahead (the brief's UTC+1..UTC+7 for UTC+4); an overlap ("overlap",
+    "overlapping") as many hours as the quote asks for (2 when it names
+    none) of the zone's 09:00-18:00 in their day (UTC+4: three with US
+    Pacific, whose morning is their evening). False when the quote names no zone, names
+    one outside that, or ties the person to a zone ("within one hour of ET",
+    "based")."""
+    if utc_offset is None:
+        return False
+    low = str(quote or "").lower()
+    zones = _zones(low)
+    if not zones or re.search(r"\bbased\b|\bwithin (?:about )?(?:one|1|an) hours?\b|\blocated\b", low):
+        return False
+    shift = _shift_hours(low)
+    if shift and len(set(zones)) == 1:
+        # "the US evening shift of 10PM – 6AM EST" is 07:00-15:00 at UTC+4
+        # (task 0109): the hours named decide, not the zone's distance.
+        start = (shift[0] + utc_offset - zones[0]) % 24
+        return start >= 7 and start + shift[1] <= 24
+    if "overlap" in low:
+        wanted = _overlap_hours(low)
+        return all(_hours_in_reach(z, utc_offset) >= wanted for z in zones)
+    return all(utc_offset - 6 <= z <= utc_offset + 3 for z in zones)
+
+
+_SHIFT_RE = re.compile(r"\b(\d{1,2})(?::(\d{2}))?\s*([ap])\.?m?\.?\s*(?:-|–|—|to|until)\s*"
+                       r"(\d{1,2})(?::(\d{2}))?\s*([ap])\.?m\b")
+
+
+def _shift_hours(low: str) -> Optional[tuple]:
+    """The start (0-23, in the quote's zone) and length in hours of a shift a
+    quote names with am/pm ("10PM - 6AM", "9:00 AM to 5:00 PM"); None
+    without one."""
+    m = _SHIFT_RE.search(low)
+    if not m:
+        return None
+
+    def hour(h, minutes, half):
+        return int(h) % 12 + (12 if half == "p" else 0) + int(minutes or 0) / 60
+    start, end = hour(*m.group(1, 2, 3)), hour(*m.group(4, 5, 6))
+    return start, (end - start) % 24 or 24
+
+
+_NUMBER_WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8}
+
+
+def _overlap_hours(low: str) -> int:
+    """The hours of overlap a quote asks for ("at least 6 hours", "4 h");
+    2 when it names none ("some overlap")."""
+    m = re.search(r"\b(\d{1,2}|" + "|".join(_NUMBER_WORDS) + r")(?:\s*-\s*\d{1,2})?\s*(?:\+\s*)?(?:h|hrs?|hours?)\b", low)
+    if not m:
+        return 2
+    word = m.group(1)
+    return int(word) if word.isdigit() else _NUMBER_WORDS[word]
+
+
+def _hours_in_reach(zone: int, utc_offset: int) -> int:
+    """The hours of a zone's 09:00-18:00 that fall in the person's 07:00-24:00."""
+    start, end = 9 + utc_offset - zone, 18 + utc_offset - zone
+    return max(0, min(end, 24) - max(start, 7))
+
+
+def location_context(criteria: dict, profile: dict) -> dict:
+    """What location_limit_holds needs about the person: their UTC offset
+    (profile owner.location.utc_offset) and the words of a board's "remote
+    work allowed from" list that include them (`reaches`: the criteria's
+    structured_location_gate.worldwide_markers and remote_from_reaches), and
+    the regions alone (`regions`: remote_from_reaches without the person's
+    country), which also lift a limit quoted from the text. Not the
+    worldwide markers there: "work from anywhere within North America" is a
+    limit."""
+    rl = (criteria or {}).get("remote_location_fit") or {}
+    gate = rl.get("structured_location_gate") or {}
+    offset = (((profile or {}).get("owner") or {}).get("location") or {}).get("utc_offset")
+    if offset is None:
+        offset = ((profile or {}).get("location") or {}).get("utc_offset")
+    country = str((((profile or {}).get("owner") or {}).get("location") or {}).get("country") or "").lower()
+    listed = [str(x).lower() for x in rl.get("remote_from_reaches") or []]
+    reaches = [str(x).lower() for x in gate.get("worldwide_markers") or []] + listed
+    # Not the person's own country in free text: "Georgia" there is mostly the
+    # US state (TechSoup's list of states, 2026-12-06); the model judges it.
+    regions = [x for x in listed if x != country]
+    return {"utc_offset": offset, "reaches": reaches, "regions": regions, "country": country}
+
+
+REMOTE_FROM_LINE = "remote work allowed from (the board says): "
+# Words that say a quoted "limit" is none: a preference ("primarily within
+# the US, with occasional exception", "UK Preferred"), a pay or a benefit that
+# does not depend on the place ("location independent", "401k for our US
+# employees": there are employees elsewhere). Haiku called these limits, also
+# with the prompt naming them (2026-12-06). Matched on _plain text.
+_NOT_A_LIMIT_RE = re.compile(
+    r"\b(?:prefer\w*|ideally|primarily|considered|a plus|nice to have|exceptions?|exceptional"
+    r"|location independent|regardless of (?:your )?location"
+    r"|for (?:our |all )?(?:us|u s|american|uk|british|canadian)(?: based)? (?:employees|staff|team members|hires))\b")
+# "We are unable to process applications from candidates located in Belarus
+# or Russia": an exclusion of other places, a limit only for a person there.
+# Not "cannot hire outside the US", "only", "except".
+_EXCLUSION_RE = re.compile(r"\b(?:unable|cannot|can t|not able|do not|don t|will not|won t|not)\b"
+                           r".{0,60}\b(?:accept|consider|process|hire|employ|engage|work with)\w*\b"
+                           r".{0,80}\b(?:located|based|residing|living|residents?|from)\b")
+_NOT_EXCLUSION_RE = re.compile(r"\b(?:outside|other than|except|only|beyond|elsewhere)\b")
+_RIGHTS_RE = re.compile(r"\b(?:eu|eea|european union|schengen|citizens?\w*|permits?|visa|right to work"
+                        r"|authori[sz]\w*|work rights?|passport)\b", re.I)
+
+
+def _names_any(text: str, words) -> bool:
+    """Whether `text` holds one of `words` as whole words ("europe" is not
+    in "European Union")."""
+    plain = f" {_plain(text)} "
+    return any(f" {_plain(w)} " in plain for w in words or () if _plain(w))
+
+
+def location_limit_holds(screen: Optional[dict], message_text: str, context: Optional[dict] = None) -> bool:
+    """Whether a location "no" stands (task 0109). True when the answer has
+    no `location_limit_kind` (an answer from before). Otherwise the program
+    decides on the words the model quoted, not on its conclusion:
+    - a preference or a place named is not a limit;
+    - quoted words that are not in the posting's text or the board's
+      "remote work allowed from" line (only the location field or the tags:
+      a place named, the owner's "either", 2026-12-06) are not;
+    - that board line is a limit when none of its places includes the person
+      (`context["reaches"]`): Haiku read "Europe" and "EMEA" as leaving out
+      a person in Georgia;
+    - a time zone is not a limit when the program's own window line says the
+      person is inside it, or when the quote names only hours they can keep
+      (time_zone_reachable): Haiku read "CET ±3 hours" and "overlap 4 h with
+      Eastern Time" as excluding UTC+4, also with the window line given."""
+    context = context or {}
+    if not screen or screen.get("location_ok") != "no":
+        return False
+    kind = screen.get("location_limit_kind")
+    if kind is None:
+        return True
+    raw = str(screen.get("location_limit") or "")
+    # A quote joined with "..." or ";" is several pieces of the text.
+    pieces = [x for x in (_plain(p) for p in re.split(r"\.\.\.|…|;", raw)) if x]
+    lines = message_text.split("\n")
+    board = next((line[len(REMOTE_FROM_LINE):] for line in lines if line.startswith(REMOTE_FROM_LINE)), None)
+    own = _plain("\n".join(line for line in lines
+                           if not any(line.startswith(k + ": ") for k in _HEADER_KEYS)
+                           and not line.startswith("time-zone window")
+                           and not line.startswith(REMOTE_FROM_LINE)))
+    if board is not None and pieces and all(x in _plain(REMOTE_FROM_LINE + board) for x in pieces):
+        # The board's list against the employer's words: ElevenLabs' list
+        # named twelve countries, its text "anywhere in Europe" (2026-12-06).
+        return not (_names_any(board, context.get("reaches")) or _text_names_region(own, context))
+    if kind in NOT_LIMITS or not pieces:
+        return False
+    plain_raw = _plain(raw)
+    if _NOT_A_LIMIT_RE.search(plain_raw):
+        return False
+    if (_EXCLUSION_RE.search(plain_raw) and not _NOT_EXCLUSION_RE.search(plain_raw)
+            and context.get("country") and not _names_any(raw, [context["country"]])):
+        return False
+    # "Anywhere in Europe", "EMEA-based": a region that holds the person,
+    # unless the same words ask for an EU right or a citizenship.
+    if _names_any(raw, context.get("regions")) and not _RIGHTS_RE.search(raw):
+        return False
+    if kind == "time_zone" and ("is inside it" in lines[0]
+                                or time_zone_reachable(raw, context.get("utc_offset"))):
+        return False
+    # "BR based only; remote work allowed from (the board says): Brazil":
+    # one piece from the text, one from the board's line.
+    found = own + " " + _plain(REMOTE_FROM_LINE + board) if board is not None else own
+    return all(x in found for x in pieces)
+
+
+def _text_names_region(own_text: str, context: dict) -> bool:
+    """Whether the employer's text (as _plain) opens the work to a region
+    holding the person: "anywhere in Europe", "remote across EMEA"."""
+    regions = [re.escape(_plain(r)) for r in context.get("regions") or () if _plain(r)]
+    if not regions:
+        return False
+    pattern = (r"\b(?:anywhere|remote(?:ly)?|work(?:ing)?|based|hire|hiring)\s+(?:in|across|within|from)\s+"
+               r"(?:anywhere\s+in\s+)?(?:the\s+)?(?:" + "|".join(regions) + r")\b")
+    return bool(re.search(pattern, own_text))
+
+
+def location_no_lifted(screen: Optional[dict], message_text: str, context: Optional[dict] = None) -> bool:
+    """Whether the program lifts the model's "reject": it rests on a location
+    "no" that location_limit_holds does not keep, and none of the prompt's
+    other grounds for a reject is in the answer (not a posting, hybrid or
+    onsite, cv_fit "no"). The languages are the program's own check
+    (language_refusal), made apart from this."""
+    if not screen or screen.get("verdict") != "reject" or screen.get("location_ok") != "no":
+        return False
+    if screen.get("location_limit_kind") is None:
+        return False
+    if (screen.get("is_job_posting") is False or screen.get("work_arrangement") in ("hybrid", "onsite")
+            or screen.get("cv_fit") == "no"):
+        return False
+    return not location_limit_holds(screen, message_text, context)
+
+
 def _language(name) -> str:
     """The first word, lower case: "English", "russian (native)", "Norwegian
     Bokmal" -> "english", "russian", "norwegian"."""
@@ -261,11 +505,12 @@ def current(record: dict) -> Optional[dict]:
 
 
 def call_model(system_prompt: Path, text: str, *, model: str = MODEL, claude: str = "claude",
-               run=subprocess.run, workdir: Optional[str] = None) -> tuple:
-    """One `claude -p` call; returns (structured answer, cost in USD)."""
+               run=subprocess.run, workdir: Optional[str] = None, schema: Optional[dict] = None) -> tuple:
+    """One `claude -p` call; returns (structured answer, cost in USD).
+    `schema` is another answer schema to try (tools/ai_eval.py)."""
     command = [claude, "-p", "--output-format", "json", "--tools", "", "--no-session-persistence",
                "--model", model, "--system-prompt-file", str(system_prompt),
-               "--json-schema", json.dumps(SCHEMA)]
+               "--json-schema", json.dumps(schema or SCHEMA)]
     # No extended thinking: measured 2026-10-17 on one posting, $0.018 and
     # 2566 output tokens with it, $0.0059 and 237 without; the verdict is a
     # lookup against the brief, not a chain of reasoning.

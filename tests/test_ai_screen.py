@@ -206,6 +206,40 @@ def test_a_reject_is_a_dealbreaker_and_a_keep_changes_nothing():
     assert score.score_vacancy(stale, criteria, profile)["classification"] == plain["classification"]
 
 
+def test_a_location_reject_the_program_does_not_hold_is_lifted():
+    """Task 0109: a location "no" resting on a place named or a preference
+    does not reject; one quoting a limit in the text still does."""
+    criteria = score.load_criteria()
+    profile = score.load_profile()
+    record = _record(text="Fully remote. C# and .NET. Candidates must be based in Canada.")
+    record["location_raw"] = "Toronto, Canada (Remote)"
+    plain = score.score_vacancy(record, criteria, profile)
+
+    def answer(kind, words, **extra):
+        return {"verdict": "reject", "reason": "outside Canada", "location_ok": "no", "cv_fit": "fits",
+                "work_arrangement": "remote", "is_job_posting": True, "location_limit_kind": kind,
+                "location_limit": words, "text_hash": ai_screen.text_hash(record), **extra}
+
+    named = score.score_vacancy({**record, "_ai_screen": answer("place_named", "Toronto, Canada (Remote)")},
+                                criteria, profile)
+    assert not any(d.startswith("ai:") for d in named["dealbreakers"])
+    assert named["score_breakdown"]["ai_screen"]["location_no_lifted"] is True
+    assert named["classification"] == plain["classification"]
+
+    field = answer("country_or_region", "Toronto, Canada (Remote)")
+    assert "ai: outside Canada" not in score.score_vacancy({**record, "_ai_screen": field},
+                                                           criteria, profile)["dealbreakers"]
+
+    stated = answer("country_or_region", "Candidates must be based in Canada")
+    assert "ai: outside Canada" in score.score_vacancy({**record, "_ai_screen": stated},
+                                                       criteria, profile)["dealbreakers"]
+
+    off_cv = answer("place_named", "Toronto", cv_fit="no")
+    assert "ai: outside Canada" in score.score_vacancy({**record, "_ai_screen": off_cv},
+                                                       criteria, profile)["dealbreakers"], \
+        "a reject with another ground stays"
+
+
 def test_the_scorers_time_zone_window_is_sent_to_the_model_outside_the_hash():
     """On 2026-10-20 Haiku read "CET ±3 hours" as excluding UTC+4 in 3 of 4
     postings; the scorer's arithmetic goes with the posting instead."""

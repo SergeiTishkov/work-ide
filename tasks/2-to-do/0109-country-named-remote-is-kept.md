@@ -119,7 +119,8 @@ sharp --force`).
 - DONE - The owner checks the labels. The owner, 2026-12-06: the agent's labels stand; the agent reads the borderline cases again and asks only where unsure (answered the same day: location-field labels, remote within one country in words, IR35)
 - DONE - Split: two thirds to work the prompts on, one third held out and run only to confirm a change; the split fixed once, by vacancy (duplicates on one side). By a hash of the duplicate group: dev 369 (keep 99, refuse 128, either 142), holdout 165 (keep 54, refuse 49, either 62)
 - DONE - The runner (`tools/ai_eval.py`): the same `call_model` and the same program checks as the pipeline, every case run twice (Haiku's answers vary) for the baseline and the final check, once in the rounds between, writes per-case answers and the totals: lost ("keep" answered "no"), caught ("refuse" answered "no"), the share of "either" removed, flips between the two runs, cost. Results stay outside git; tests with a fake model
-- TO DO - Baseline: the current prompts on the whole set, before any change
+- DONE - Baseline: the current prompts on the whole set, before any change, every case twice. Dev: lost 23/188 answers (12.2%), caught 228/254 (89.8%), either removed 195/296 (65.9%). Holdout: lost 8/104 (7.7%), caught 85/100 (85%), either removed 87/126 (69%). $9.90 (about $0.007 a call)
+- DONE - The program check of a location "no" (`ai_screen.location_limit_holds`, used by `score.py` and the eval): the model names the words of the limit (`location_limit`) and their kind (`location_limit_kind`); the program lifts the reject when the words are not the employer's (only the location field or a tag, or not in the text), are a preference or a benefit for one country's staff, an exclusion of other countries, a region holding the person without a right-to-work word, hours the person keeps (UTC+4, 07:00-24:00: a zone 6 hours behind to 3 ahead, the hours of overlap asked for, a named shift), or a board list the employer's text widens ("anywhere in Europe"). Lifted rejects are marked `location_no_lifted` in the score breakdown. Answers without the two fields keep their "no"; tests
 - TO DO - The prompt work, change by change against the working part, at most 10 rounds, each change and its numbers written down: the location rules in `config/ai_screen_prompt.md` and the brief; the model naming the words that state the limit and the program turning a "no" without such words (empty, not in the text, or only a location field or a board tag) into "unclear". Target (the owner, 2026-12-06): on the held-out part about 1% lost, at least 80% of refuses still refused; fewer losses are worth more postings let through, but not ten times more
 - DONE - The rule on when the eval runs, in CLAUDE.md §5 and the runner's help: only when the rules that judge remote within a country change (the screening prompt's location part, the brief's, the program's checks of the answer); never as part of the tests
 - TO DO - Ask the owner whether to read again the postings the old answers rejected, once the change is in (about 146 known now; cost from the eval's cost per case)
@@ -172,6 +173,38 @@ the scripts miss ("You do not need to be located in the U.S. ... global"
 at 25, "can be executed globally" at 0, "177 countries" at 15) and many
 that only say "remote, no restriction stated", which the prompt files under
 "unclear".
+
+________________________________________________________________________
+
+### Comment 2026-12-06, prompt rounds
+Prompts and runs are in `data/identities/sharp/evals/location/` (prompts/,
+runs/). Numbers are counted with the program check as it stands at this
+commit; "lost" counts answers, not cases.
+- r1 (dev, once): the location rules rewritten (preferences, benefits for one
+  country's staff, exclusions of other countries, working hours for UTC+4, a
+  location label weighed with the other signs). Lost 17/94 (18.1%), caught
+  92.1%. Haiku still answered "no" on a label, on Europe or EMEA (reading
+  them as not holding Georgia) and on CET hours, also against the program's
+  "is inside it" line.
+- r2 (dev, stopped at the usage limit after 117 answers): Georgia named as
+  inside Europe and EMEA; the two new fields asked for. From here the
+  program decides on the quoted words.
+- r3 (dev, once): "UK-based" and "based in X" are a country limit; a bare
+  place is place_named. Lost 0/94, caught 113/127 (89%), either removed
+  12.8%.
+- r4 (whole set, twice): a country label with trips to the office is a
+  country limit. Dev: lost 0/188, caught 229/254 (90.2%), either removed
+  42/296 (14.2%). Holdout: lost 0/104, caught 88/100 (88%), either removed
+  26/126 (20.6%). $6.22.
+Eight labels were changed while reading the answers (field `relabelled`):
+among them a remote role with "occasional travel to the Castelldefels
+office" and "Location: EU", both keep to either by the owner's rules.
+The holdout is not clean: the program's rules were tuned after reading its
+r4 answers (a night shift, Sydney's overlap, an exclusion of Belarus and
+Russia). A clean check needs postings collected after this change.
+The "either" postings removed fell from about two thirds to 14-21%: a
+country label alone is kept now, as the owner allowed. That is about 2.5
+times more of them shown, not ten.
 
 ________________________________________________________________________
 

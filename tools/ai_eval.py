@@ -10,7 +10,7 @@ what the prompt asked.
     RUN IT ONLY WHEN THE RULES ON REMOTE-WITHIN-ONE-COUNTRY CHANGE: the
     location part of config/ai_screen_prompt.md, the reachability part of
     config/ai_brief_prompt.md or the brief, a program check of the location
-    answer. Every case is a paid model call (about $0.015); it is not a test
+    answer. Every case is a paid model call (about $0.007); it is not a test
     and never runs with them (the owner, 2026-12-06).
 
 The cases are frozen in data/identities/<prefix>/evals/location/cases.jsonl,
@@ -62,7 +62,7 @@ import common
 
 KINDS = ("keep", "refuse", "either")
 SPLITS = ("dev", "holdout", "all")
-COST_PER_CALL = 0.015   # measured 2026-12-06 on the stored answers of Haiku
+COST_PER_CALL = 0.007   # measured 2026-12-06: the eval runs of Haiku with the location fields
 
 
 def eval_dir(prefix: str) -> Path:
@@ -74,14 +74,19 @@ def load_cases(path: Path, split: str = "dev") -> list:
     return [c for c in cases if split == "all" or c.get("split") == split]
 
 
-def removed(answer: Optional[dict]) -> bool:
-    """The pipeline drops it for its location: a reject whose location is no."""
-    return bool(answer) and answer.get("verdict") == "reject" and answer.get("location_ok") == "no"
+def removed(answer: Optional[dict], message: str = "", context: Optional[dict] = None) -> bool:
+    """The pipeline drops it for its location: a reject whose location "no"
+    stands after the program's check (ai_screen.location_limit_holds, with
+    the person's `context`, ai_screen.location_context)."""
+    return (bool(answer) and answer.get("verdict") == "reject"
+            and ai_screen.location_limit_holds(answer, message, context))
 
 
-def totals(rows: list) -> dict:
-    """rows: {"id", "kind", "hard", "repeat", "answer" or "error"}. Shares
+def totals(rows: list, messages: Optional[dict] = None, context: Optional[dict] = None) -> dict:
+    """rows: {"id", "kind", "hard", "repeat", "answer" or "error"};
+    messages: {case id: the message read}, for the program's check. Shares
     are over every answer given (a case read twice counts twice)."""
+    messages = messages or {}
     out = {"answers": 0, "errors": 0, "cost_usd": 0.0}
     by_kind = {k: Counter() for k in KINDS}
     seen = defaultdict(set)
@@ -91,7 +96,7 @@ def totals(rows: list) -> dict:
             out["errors"] += 1
             continue
         out["answers"] += 1
-        gone = removed(row["answer"])
+        gone = removed(row["answer"], messages.get(row["id"], ""), context)
         seen[row["id"]].add(gone)
         tally = by_kind[row["kind"]]
         tally["n"] += 1
@@ -119,7 +124,7 @@ def totals(rows: list) -> dict:
 
 
 def run(cases: list, system_prompt: str, *, repeat: int = 1, workers: int = ai_screen.WORKERS,
-        call=None, on_row=None) -> list:
+        call=None, on_row=None, schema: Optional[dict] = None) -> list:
     """Sends every case `repeat` times; one row per answer. `call` stands in
     for ai_screen.call_model (tests). A failed call is a row with an error,
     never a stop, except the usage limit, which ends the run."""
@@ -133,7 +138,8 @@ def run(cases: list, system_prompt: str, *, repeat: int = 1, workers: int = ai_s
             case, k = job
             row = {"id": case["id"], "kind": case["kind"], "hard": case.get("hard", False), "repeat": k}
             try:
-                answer, cost = call(prompt_file, case["message"], workdir=workdir)
+                extra = {"schema": schema} if schema else {}
+                answer, cost = call(prompt_file, case["message"], workdir=workdir, **extra)
                 row.update({"answer": answer, "cost": cost})
             except Exception as exc:  # noqa: BLE001 — one case must not stop the rest
                 if type(exc).__name__ == "UsageLimit":
@@ -170,6 +176,7 @@ def main() -> None:
     parser.add_argument("--repeat", type=int, default=1, help="read each case this many times")
     parser.add_argument("--prompt", type=Path, default=ai_screen.PROMPT_PATH, help="a screening prompt file to try")
     parser.add_argument("--brief", type=Path, default=None, help="a brief file to try (default: the identity's)")
+    parser.add_argument("--schema", type=Path, default=None, help="an answer schema (JSON) to try")
     parser.add_argument("--label", default="run", help="a word for the run file")
     parser.add_argument("--limit", type=int, default=None, help="only the first N cases")
     parser.add_argument("--yes", action="store_true", help="send the calls (without it: the cost only)")
@@ -177,10 +184,13 @@ def main() -> None:
     args = parser.parse_args()
     identity_mod.activate_or_exit(args.identity)
     prefix = common.ACTIVE_IDENTITY
+    import score
+    context = ai_screen.location_context(score.load_criteria(), common.load_profile(prefix))
 
     if args.show:
         rows = [json.loads(x) for x in args.show.read_text(encoding="utf-8").splitlines() if x.strip()]
-        print(report(totals(rows)))
+        cases = load_cases(eval_dir(prefix) / "cases.jsonl", "all")
+        print(report(totals(rows, {c["id"]: c["message"] for c in cases}, context)))
         return
 
     folder = eval_dir(prefix)
@@ -206,9 +216,15 @@ def main() -> None:
             done[0] += 1
             if done[0] % 25 == 0:
                 print(f"  {done[0]}/{calls}", flush=True)
-        rows = run(cases, system_prompt, repeat=args.repeat, call=None, on_row=on_row)
-    summary = {**totals(rows), "split": args.split, "repeat": args.repeat, "label": args.label,
-               "prompt": str(args.prompt), "brief": str(args.brief or "identity"),
+        schema = json.loads(args.schema.read_text(encoding="utf-8")) if args.schema else None
+        try:
+            rows = run(cases, system_prompt, repeat=args.repeat, on_row=on_row, schema=schema)
+        except Exception as exc:  # the usage limit: what was answered stays in the file
+            print(f"stopped after {done[0]} of {calls} answers: {str(exc)[:200]}")
+            print(f"answers so far: {out} (--show it)")
+            return 1
+    summary = {**totals(rows, {c["id"]: c["message"] for c in cases}, context), "split": args.split, "repeat": args.repeat, "label": args.label,
+               "prompt": str(args.prompt), "schema": str(args.schema or "ai_screen.SCHEMA"), "brief": str(args.brief or "identity"),
                "system_prompt_hash": ai_screen.hashlib.sha256(system_prompt.encode("utf-8")).hexdigest()[:16]}
     out.with_suffix(".json").write_text(json.dumps(summary, ensure_ascii=False, indent=1), encoding="utf-8")
     print(report(summary))

@@ -315,7 +315,7 @@ The project is succeeding if:
   location part of `config/ai_screen_prompt.md`, the reachability part of
   `config/ai_brief_prompt.md` or the brief, a program check of the model's
   location answer — and at no other time: every case is a paid call (about
-  $0.015, $5.5 for the dev set), unlike a test. It is never part of the
+  $0.007, $2.6 for one pass over the dev set), unlike a test. It is never part of the
   tests (the owner, 2026-12-06).
 - **A person's text counts for the status it was written for.** The texts
   a person writes on a vacancy (the applied comment, the "not for me" and

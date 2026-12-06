@@ -3047,6 +3047,14 @@ def score_vacancy(vacancy: dict, criteria: Optional[dict] = None, profile: Optio
 
     screen = ai_screen.current(vacancy)
     rejected_by_model = bool(screen and screen.get("verdict") == "reject")
+    # A reject on a location "no" whose quoted words the program does not
+    # take as a limit (a preference, a place named in the location field, a
+    # region or hours the person is in) is lifted (task 0109): Haiku
+    # rejected a third of the fitting remote postings for a named place.
+    location_lifted = rejected_by_model and ai_screen.location_no_lifted(
+        screen, ai_screen.model_message(vacancy), ai_screen.location_context(criteria, profile))
+    if location_lifted:
+        rejected_by_model = False
     if rejected_by_model:
         dealbreakers.append(f"ai: {(screen.get('reason') or 'the screening model turned it down').strip()}")
     # The languages the model named against the person's (task 0084): the
@@ -3225,7 +3233,9 @@ def score_vacancy(vacancy: dict, criteria: Optional[dict] = None, profile: Optio
         "ai_screen": ({k: screen.get(k) for k in ("verdict", "reason", "quote", "work_arrangement",
                                                    "location_ok", "role_fit", "is_job_posting",
                                                    "cv_fit", "work_kind", "posting_languages",
-                                                   "required_languages")}
+                                                   "required_languages", "location_limit",
+                                                   "location_limit_kind")}
+                       | ({"location_no_lifted": True} if location_lifted else {})
                       if screen else {}),
         "raw_total_before_clamp": raw_total,
     }
