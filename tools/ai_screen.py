@@ -81,6 +81,14 @@ STRETCH_LIMIT = 400
 RETRY_ROUNDS = 2
 RETRY_PAUSE_SECONDS = 20
 
+# The kinds of location limit the model may name (task 0109). On these the
+# program, not the model, keeps a "no": a preference, a place named with no
+# limit in words and a time zone the program found inside the window are
+# not limits, whatever the model concluded from them.
+LIMIT_KINDS = ("none", "place_named", "preference", "country_or_region", "work_authorization",
+               "time_zone", "payroll_benefits", "clearance", "other")
+NOT_LIMITS = ("none", "place_named", "preference")
+
 SCHEMA = {
     "type": "object",
     "properties": {
@@ -95,9 +103,14 @@ SCHEMA = {
         "verdict": {"type": "string", "enum": ["keep", "reject"]},
         "reason": {"type": "string"},
         "quote": {"type": "string"},
+        # The words of a location limit and their kind: the program, not the
+        # model, decides whether a "no" stands (location_limit_holds, task 0109).
+        "location_limit": {"type": "string"},
+        "location_limit_kind": {"type": "string", "enum": list(LIMIT_KINDS)},
     },
     "required": ["is_job_posting", "work_arrangement", "location_ok", "role_fit", "cv_fit", "work_kind",
-                 "posting_languages", "required_languages", "verdict", "reason"],
+                 "posting_languages", "required_languages", "verdict", "reason",
+                 "location_limit", "location_limit_kind"],
     "additionalProperties": False,
 }
 
@@ -156,13 +169,6 @@ def model_message(record: dict) -> str:
     return f"time-zone window, checked by a program: {fact}\n" + message(record)
 
 
-# The kinds of location limit the model may name (task 0109). On these the
-# program, not the model, keeps a "no": a preference, a place named with no
-# limit in words and a time zone the program found inside the window are
-# not limits, whatever the model concluded from them.
-LIMIT_KINDS = ("none", "place_named", "preference", "country_or_region", "work_authorization",
-               "time_zone", "payroll_benefits", "clearance", "other")
-NOT_LIMITS = ("none", "place_named", "preference")
 # The lines of the message that are the board's facts, not the employer's
 # words. Not the title ("Remote NL/UK Based" is the employer's) and not the
 # board's "remote work allowed from" (judged on its own).

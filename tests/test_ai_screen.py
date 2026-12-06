@@ -108,7 +108,9 @@ def test_the_prompts_refuse_only_for_what_the_posting_states():
     flat = " ".join(screen_prompt.split())
     assert "a list of many roles, AI training crowdwork)" not in flat
     assert "crowdwork for training AI models (reviewing or writing code" in flat
-    assert 'with no such limit stated is not "no": answer "unclear"' in flat
+    assert ("a country or city in the location fields, the tags or the company's address with "
+            'nothing else said: answer "unclear"') in flat
+    assert "location_limit_kind" in ai_screen.SCHEMA["required"]
 
 
 def test_answers_are_stored_attached_and_valid_only_for_their_text(isolated_data_dir):

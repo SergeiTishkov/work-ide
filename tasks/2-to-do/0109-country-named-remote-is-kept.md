@@ -121,7 +121,7 @@ sharp --force`).
 - DONE - The runner (`tools/ai_eval.py`): the same `call_model` and the same program checks as the pipeline, every case run twice (Haiku's answers vary) for the baseline and the final check, once in the rounds between, writes per-case answers and the totals: lost ("keep" answered "no"), caught ("refuse" answered "no"), the share of "either" removed, flips between the two runs, cost. Results stay outside git; tests with a fake model
 - DONE - Baseline: the current prompts on the whole set, before any change, every case twice. Dev: lost 23/188 answers (12.2%), caught 228/254 (89.8%), either removed 195/296 (65.9%). Holdout: lost 8/104 (7.7%), caught 85/100 (85%), either removed 87/126 (69%). $9.90 (about $0.007 a call)
 - DONE - The program check of a location "no" (`ai_screen.location_limit_holds`, used by `score.py` and the eval): the model names the words of the limit (`location_limit`) and their kind (`location_limit_kind`); the program lifts the reject when the words are not the employer's (only the location field or a tag, or not in the text), are a preference or a benefit for one country's staff, an exclusion of other countries, a region holding the person without a right-to-work word, hours the person keeps (UTC+4, 07:00-24:00: a zone 6 hours behind to 3 ahead, the hours of overlap asked for, a named shift), or a board list the employer's text widens ("anywhere in Europe"). Lifted rejects are marked `location_no_lifted` in the score breakdown. Answers without the two fields keep their "no"; tests
-- TO DO - The prompt work, change by change against the working part, at most 10 rounds, each change and its numbers written down: the location rules in `config/ai_screen_prompt.md` and the brief; the model naming the words that state the limit and the program turning a "no" without such words (empty, not in the text, or only a location field or a board tag) into "unclear". Target (the owner, 2026-12-06): on the held-out part about 1% lost, at least 80% of refuses still refused; fewer losses are worth more postings let through, but not ten times more
+- DONE - The prompt work, change by change against the working part, at most 10 rounds, each change and its numbers written down: the location rules in `config/ai_screen_prompt.md` and the brief; the model naming the words that state the limit and the program turning a "no" without such words (empty, not in the text, or only a location field or a board tag) into "unclear". Target (the owner, 2026-12-06): on the held-out part about 1% lost, at least 80% of refuses still refused; fewer losses are worth more postings let through, but not ten times more. Done in 5 rounds (comment "prompt rounds"): r5 is `config/ai_screen_prompt.md` and the two fields are in `ai_screen.SCHEMA`; r5 on the whole set, once: dev lost 0/94, caught 112/127 (88.2%), either removed 21/148 (14.2%); holdout lost 0/52, caught 43/50 (86%), either removed 13/63 (20.6%); $3.77
 - DONE - The rule on when the eval runs, in CLAUDE.md §5 and the runner's help: only when the rules that judge remote within a country change (the screening prompt's location part, the brief's, the program's checks of the answer); never as part of the tests
 - TO DO - Ask the owner whether to read again the postings the old answers rejected, once the change is in (about 146 known now; cost from the eval's cost per case)
 
@@ -199,6 +199,15 @@ commit; "lost" counts answers, not cases.
 Eight labels were changed while reading the answers (field `relabelled`):
 among them a remote role with "occasional travel to the Castelldefels
 office" and "Location: EU", both keep to either by the owner's rules.
+- r5 (whole set, once): r4 with the person's facts taken out of the
+  shared prompt (Georgia in Europe, UTC+4, Sydney: the brief and the
+  program hold them), the person's day from 07:00 and named shifts.
+  Dev: lost 0/94, caught 112/127 (88.2%), either removed 21/148 (14.2%).
+  Holdout: lost 0/52, caught 43/50 (86%), either removed 13/63 (20.6%).
+  $3.77. Promoted to `config/ai_screen_prompt.md`. Among the refuses let
+  through: limits the model paraphrased ("requires US work authorization
+  for government contracts", not the posting's words) and two sentences
+  quoted as one; the program lifts a quote not found in the text.
 The holdout is not clean: the program's rules were tuned after reading its
 r4 answers (a night shift, Sydney's overlap, an exclusion of Belarus and
 Russia). A clean check needs postings collected after this change.

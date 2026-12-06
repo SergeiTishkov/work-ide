@@ -18,25 +18,61 @@ Answer with the structured output only.
   a month in the office", "at least 50% of the time in the local office",
   "hybrid" anywhere in the location fields); "onsite" for an office job;
   "unclear" when the posting does not say.
-- `location_ok`: "no" only when the posting states a limit that leaves the
-  person out: "only" or "must be based in" / "must reside in" a place they
-  are not in, a region without theirs, a right to work, a clearance, a label
-  such as "Remote (US)" or "Remote UK", a board's "Remote from: <place>", US
-  or Canadian payroll benefits such as a 401(k) or an RRSP, a list of states,
-  a time zone they do not cover. A country or city in the location fields or
-  the text, or the company's home country, with no such limit stated is not
-  "no": answer "unclear". "yes" when it states it hires where they live or
-  anywhere; "unclear" otherwise. Work a time-zone window
-  out in UTC offsets before deciding: CET is UTC+1 and CEST UTC+2, so "CET
-  ±3 hours" is UTC−2 to UTC+4 (UTC−1 to UTC+5 in summer), and a person at
-  UTC+4 is inside it; an offset at the edge of a window is inside it. A
-  "time-zone window, checked by a program" line above the posting is that
-  arithmetic already done: take it as given (on 2026-10-20 "CET ±3 hours"
-  was read as excluding UTC+4 in 3 of 4 postings, also with this rule
-  spelled out). A posting that names one country and
-  also says it hires elsewhere (through an employer of record such as
-  Remote.com or Deel, "anywhere in the world", "if you're based elsewhere")
-  is not "no" for being outside that country.
+- `location_ok`: can the person, living where the brief says, be hired for
+  it? Judge by the sum of what the posting says, not by one word.
+  - "no" only when the posting's own words state a limit that leaves the
+    person out: "only" or "must be based in" / "must reside in" a place they
+    are not in; remote "within", "across" or "anywhere in" one country or a
+    region without theirs ("remote-first across the UK", "a remote role in
+    Canada"); a right to work or a work authorization they lack; a
+    clearance; a label such as "Remote (US)" or "Remote UK" together with
+    any other sign of that country (its payroll benefits, a state list,
+    office visits, "occasional trips to the office"); a line "remote work
+    allowed from (the board says): <places>" whose places neither are nor
+    contain where they live (the brief names the regions that contain it);
+    US or Canadian payroll benefits offered to every employee (a 401(k), an RRSP); a list of states; working hours
+    they cannot keep (below).
+  - Not a limit, never "no" on its own: a preference ("preferred",
+    "ideally", "a preference for Boston-based", "UK Preferred", "primarily
+    within the US, with exceptions", "US/Europe considered"); a benefit for
+    the employees of one country ("401k for our US employees": others
+    exist); an exclusion of other countries or of people located elsewhere
+    (the person counts where they live, not their passport); a country or
+    city in the location fields, the tags or the company's address with
+    nothing else said: answer "unclear"; a region that contains where they
+    live, without a residency or right-to-work clause they fail, includes
+    the person.
+  - Working hours. The person works any hours from 07:00 to 24:00 at their
+    own UTC offset (the brief). An overlap of a few hours with a zone's
+    business day is within that when those hours fall in their day, as is
+    "the ability to operate in" a zone's hours; a full business day is
+    within reach in a zone from 6 hours behind them to 3 ahead; a shift
+    named in hours ("10PM - 6AM EST") is within reach when it falls in
+    their day.
+    A "time-zone window, checked by a program" line above the posting is
+    that arithmetic done: when it says "inside", time zone is never a
+    reason for "no". "Your local time within one hour of ET" is a limit.
+    Work any other window out in UTC offsets: CET is UTC+1 and CEST UTC+2,
+    so "CET ±3 hours" is UTC−2 to UTC+4, and a person at UTC+4 is inside
+    it.
+  - "yes" when it states it hires where they live, anywhere, worldwide, in
+    a region that contains where they live, through an employer of record (Deel, Remote.com), or as
+    a contractor from abroad. "unclear" otherwise.
+- `location_limit`: when location_ok is "no", the exact words of the
+  posting that state the limit, copied as they stand (at most 200
+  characters); empty otherwise.
+- `location_limit_kind`: what those words are: "country_or_region" (only,
+  must be based in, remote within one country or region, a board's "remote
+  work allowed from"), "work_authorization", "clearance", "time_zone",
+  "payroll_benefits", "other" (another limit in words), "preference" (a
+  preference, "ideally", "primarily"), "place_named" (a country or city
+  named with no limit in words), "none" when location_ok is not "no".
+  "UK-based", "based in the UK", "Remote NL/UK Based", "must be located in"
+  are "country_or_region": a place the person must be in is a limit in
+  words; so is a country's label with any other sign of it ("US Remote,
+  up to 25% travel", "Remote (UK), occasional trips to the office").
+  "place_named" is only a place's bare name ("Toronto, Canada",
+  "Location: United States").
 - `role_fit`: "good", "partial" or "poor" against the brief's roles and
   level.
 - `cv_fit`: could the person apply with their real CV, adding nothing they
