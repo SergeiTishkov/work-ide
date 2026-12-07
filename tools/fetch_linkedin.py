@@ -840,9 +840,14 @@ def fetch(keywords: Optional[List[str]] = None,
 # of its pages: a run stopped in the middle of a pair of 116 pages kept none
 # of them before (task 0159).
 CHECKPOINT_PAGES = 10
-# How many times the walk comes back, at its end, to the pairs with a query
-# given up (task 0159).
-DEFER_ROUNDS = 2
+# A pair with a query given up goes to the end of the walk and is read
+# again from where it stopped, until it has given up this many queries in
+# all; then it is left to the next run (the owner, 2026-12-07, task 0160:
+# "20 failures at 120 seconds is the limit").
+MAX_PAIR_FAILURES = 20
+# A pair put off with no other pair to read in between waits this long
+# before its next try (task 0160).
+LONE_RETRY_SECONDS = 120
 
 # The pages a pair is taken to read when no walk before read it (task 0155):
 # the median of the walk of 2026-12-07 (126 pairs, 7 days, 3 021 pages).
@@ -911,10 +916,13 @@ def walk_pairs(pairs: List[tuple], on_pair: Callable[[str, str, List[dict], dict
     2026-12-07, task 0155: "the approximate action points over 100").
 
     A pair with a query given up (a page that failed every try, mostly
-    429s) is handed to on_pair as failed, with what it read, and read again
-    at the end of the walk, up to DEFER_ROUNDS times: its given-up queries
-    go on from the page they stopped at, its ended ones are not read again;
-    its started_at stays the first read's (task 0159). `on_part(keyword,
+    429s) is handed to on_pair as failed, with what it read, and goes to
+    the end of the walk (task 0159): its given-up queries go on from the
+    page they stopped at, its ended ones are not read again; its started_at
+    stays the first read's. Pairs put off take turns at the end of the
+    queue; one with no other to read in between waits LONE_RETRY_SECONDS
+    first. A pair that has given up MAX_PAIR_FAILURES queries in all is
+    left to the next run (task 0160). `on_part(keyword,
     country, records)`: the pair's vacancies so far, every CHECKPOINT_PAGES
     pages, for a run stopped mid-pair to keep; on_pair gets them all again.
     """
@@ -964,24 +972,41 @@ def walk_pairs(pairs: List[tuple], on_pair: Callable[[str, str, List[dict], dict
                  "failed": bool(errors), "errors": errors})
         tick.note = f"{number}/{len(pairs)} pairs, {walk.note()} - last: {keyword} / {location}"
         tick(max(0, budget - walk.pair_pages))   # the pair's estimate is spent whatever it read
-        return ({"state": (left, dict(walk.finished)), "started": first_started or started_at}
+        return ({"state": (left, dict(walk.finished)), "started": first_started or started_at,
+                 "failures": len(left), "round": round_}
                 if left else None)
 
-    deferred = []
+    from collections import deque
+
+    deferred = deque()
+
+    def put_off(number, keyword, location, days, kept, failures):
+        failures += kept["failures"]
+        if failures >= MAX_PAIR_FAILURES:
+            walk.event("pair_given_up", number=number, keyword=keyword, location=location,
+                       failures=failures, rounds=kept["round"])
+            tick.say(f"pair {number}/{len(pairs)}: {keyword} / {location} given up after "
+                     f"{failures} failed pages; left to the next run")
+            return
+        deferred.append((number, keyword, location, days, kept, failures))
+
     for number, ((keyword, location, days), budget) in enumerate(zip(pairs, expected), 1):
         kept = read(number, keyword, location, days, budget)
         if kept:
-            deferred.append((number, keyword, location, days, kept))
-    for round_ in range(1, DEFER_ROUNDS + 1):
-        again, deferred = deferred, []
-        for number, keyword, location, days, kept in again:
-            walk.resume, walk.finished = kept["state"]
-            kept = read(number, keyword, location, days, 0, kept["started"], round_)
-            if kept:
-                deferred.append((number, keyword, location, days, kept))
-    for number, keyword, location, _days, _kept in deferred:
-        walk.event("pair_given_up", number=number, keyword=keyword, location=location,
-                   rounds=DEFER_ROUNDS)
+            put_off(number, keyword, location, days, kept, 0)
+    last = len(pairs)   # the pair read last
+    while deferred:
+        number, keyword, location, days, kept, failures = deferred.popleft()
+        if last == number:   # no other pair read since its failure
+            walk.event("pair_waits", number=number, seconds=LONE_RETRY_SECONDS, failures=failures)
+            tick.say(f"pair {number}/{len(pairs)}: {keyword} / {location} put off alone, "
+                     f"{failures} of {MAX_PAIR_FAILURES} failures: waiting {LONE_RETRY_SECONDS} s")
+            time.sleep(LONE_RETRY_SECONDS)
+        last = number
+        walk.resume, walk.finished = kept["state"]
+        again = read(number, keyword, location, days, 0, kept["started"], kept["round"] + 1)
+        if again:
+            put_off(number, keyword, location, days, again, failures)
     note = (f"queries {walk.queries} ({walk.capped} at the ceiling, {walk.split_queries} narrower), "
             f"pages {walk.pages_read}, cards {walk.cards_seen}, vacancies {walk.found}")
     if walk.counts["rate_limited"]:

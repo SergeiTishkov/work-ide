@@ -119,12 +119,14 @@ of a pair's merge inside the fetch show as the step's detail.
 
 **A query given up** (task 0159). A page that failed all four tries
 stops its query; what the pair read up to there is handed over and merged,
-and the pair is not covered. Since 2026-12-07 the walk also comes back to
-such a pair after the other pairs, up to `DEFER_ROUNDS` (2) times. The
-given-up queries go on from the page they stopped at, and the queries that
-ended are not read again. A pair read through then is covered from its first
-read's start. One still failing is left to the next run (`pair_given_up` in
-the event log). Five walks before this change gave up 0-6 queries each out of
+and the pair is not covered. Since 2026-12-07 such a pair goes to the end
+of the walk and is read again there: its given-up queries go on from the
+page they stopped at, and the queries that ended are not read again. Pairs
+put off take turns at the end of the queue. A pair with no other to read in
+between waits `LONE_RETRY_SECONDS` (120) first (`pair_waits` in the event
+log). A pair read through is covered from its first read's start. A pair
+that has given up `MAX_PAIR_FAILURES` (20) queries in all is left to the
+next run (`pair_given_up`). Tasks 0159, 0160. Five walks before this change gave up 0-6 queries each out of
 163-559, under 360-1 845 429s. The 429 is per address, so reading another
 pair in the meantime does not take the limit off. It only moves the wait to
 the end of the walk.

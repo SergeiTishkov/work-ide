@@ -546,20 +546,56 @@ def test_a_query_given_up_goes_on_from_its_page_at_the_end_of_the_walk(monkeypat
     assert [where for where, _ in asked].index("DE") < len(asked) - 3
 
 
-def test_a_pair_still_failing_after_the_rounds_is_given_up_and_said(monkeypatch, tmp_path):
+def test_a_pair_put_off_alone_waits_and_is_given_up_after_twenty_failures(monkeypatch, tmp_path):
+    """Task 0160 (the owner, 2026-12-07): "20 failures at 120 seconds is the
+    limit"; a pair with no other to hide behind waits 120 s between tries."""
     import json
 
     tries = len(fetch_linkedin.RATE_LIMIT_BACKOFF) + 1
     fake, _ = _pages(35)
-    stuck, _ = _stuck_on("UK", 20, tries * (fetch_linkedin.DEFER_ROUNDS + 1), fake)
-    _sleeps(monkeypatch, stuck)
+    stuck, _ = _stuck_on("UK", 20, tries * fetch_linkedin.MAX_PAIR_FAILURES, fake)
+    slept = _sleeps(monkeypatch, stuck)
     events = fetch_linkedin.EventLog(tmp_path / "events.jsonl")
     got = []
     fetch_linkedin.walk_pairs([("C#", "UK", 3)], lambda k, l, records, info: got.append(info["failed"]),
                               split_at_ceiling=False, events=events)
-    assert got == [True] * (fetch_linkedin.DEFER_ROUNDS + 1)
+    assert got == [True] * fetch_linkedin.MAX_PAIR_FAILURES
     kinds = [json.loads(line)["kind"] for line in events.path.read_text(encoding="utf-8").splitlines()]
-    assert kinds.count("query_resumed") == fetch_linkedin.DEFER_ROUNDS and "pair_given_up" in kinds
+    assert kinds.count("query_resumed") == fetch_linkedin.MAX_PAIR_FAILURES - 1
+    assert kinds.count("pair_given_up") == 1
+    assert slept.count(fetch_linkedin.LONE_RETRY_SECONDS) >= fetch_linkedin.MAX_PAIR_FAILURES - 1
+    assert kinds.count("pair_waits") == fetch_linkedin.MAX_PAIR_FAILURES - 1
+
+
+def test_a_pair_that_gets_through_before_the_limit_is_read_to_its_end(monkeypatch):
+    tries = len(fetch_linkedin.RATE_LIMIT_BACKOFF) + 1
+    fake, _ = _pages(35)
+    stuck, _ = _stuck_on("UK", 20, tries * 5, fake)
+    _sleeps(monkeypatch, stuck)
+    got = []
+    fetch_linkedin.walk_pairs([("C#", "UK", 3)], lambda k, l, records, info: got.append((len(records), info)),
+                              split_at_ceiling=False)
+    assert [info["failed"] for _n, info in got] == [True] * 5 + [False]
+    assert sum(n for n, _info in got) == 35, "nothing lost, nothing read twice"
+    assert got[-1][1]["started_at"] == got[0][1]["started_at"]
+
+
+def test_pairs_put_off_take_turns_without_waiting(monkeypatch, tmp_path):
+    import json
+
+    tries = len(fetch_linkedin.RATE_LIMIT_BACKOFF) + 1
+    fake, _ = _pages(35)
+    uk, asked = _stuck_on("UK", 20, tries * 3, fake)
+    de, _ = _stuck_on("DE", 20, tries * 3, uk)
+    _sleeps(monkeypatch, de)
+    events = fetch_linkedin.EventLog(tmp_path / "events.jsonl")
+    got = []
+    fetch_linkedin.walk_pairs([("C#", "UK", 3), ("C#", "DE", 3)],
+                              lambda k, l, records, info: got.append((l, info["failed"])),
+                              split_at_ceiling=False, events=events)
+    assert got == [("UK", True), ("DE", True)] * 3 + [("UK", False), ("DE", False)]
+    kinds = [json.loads(line)["kind"] for line in events.path.read_text(encoding="utf-8").splitlines()]
+    assert "pair_waits" not in kinds, "the other pair is the wait"
 
 
 def test_a_pair_hands_over_what_it_read_every_ten_pages(monkeypatch):
