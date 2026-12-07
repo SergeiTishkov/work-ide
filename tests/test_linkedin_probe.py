@@ -46,3 +46,54 @@ def test_the_summary_counts_pages_a_minute_and_the_requests_after_a_429():
     assert walk["minutes"] == 0.5 and walk["search_ok_per_minute"] == 6.0
     assert s["after_a_429"]["<6s"] == {"asked": 1, "ok": 0, "share_ok": 0.0}
     assert s["after_a_429"]["<12s"] == {"asked": 2, "ok": 2, "share_ok": 1.0}
+
+
+def _fake(answers):
+    def get(url):
+        status = next(answers)
+        body = _page(range(10000000, 10000010)) if status == 200 else ""
+        return status, body, {"Retry-After": "7", "X-Li-Uuid": "u", "Date": "x"} if status == 429 else {}
+    return get
+
+
+def _clocked():
+    clock = [0.0]
+
+    def sleep(seconds):
+        clock[0] += seconds
+    return sleep, lambda: clock[0]
+
+
+def test_cross_asks_one_other_target_right_after_a_429_and_keeps_its_headers(tmp_path, monkeypatch):
+    monkeypatch.setattr(common, "USER_AGENT", "test")
+    out = tmp_path / "probe.jsonl"
+    req = linkedin_probe._Requester(out, _fake(itertools.cycle([200, 429, 200])))
+    sleep, clock = _clocked()
+    linkedin_probe.run_experiment(req, "cross", 3, 1, 1, sleep=sleep, clock=clock)
+    lines = [json.loads(x) for x in out.read_text(encoding="utf-8").splitlines()]
+    refused = [x for x in lines if x["status"] == 429]
+    assert refused and refused[0]["headers"] == {"Retry-After": "7", "X-Li-Uuid": "u"}
+    crossed = [x for x in lines if x.get("cross")]
+    assert crossed and all(x["after"] == 429 and x["since"] is not None for x in crossed)
+    s = linkedin_probe.summary(lines)
+    assert sum(v["asked"] for v in s["cross_after_a_429"].values()) == len(crossed)
+
+
+def test_a_burst_counts_what_went_through_after_a_quiet_spell(tmp_path, monkeypatch):
+    monkeypatch.setattr(common, "USER_AGENT", "test")
+    out = tmp_path / "probe.jsonl"
+    req = linkedin_probe._Requester(out, _fake(itertools.cycle([200, 200, 200, 429])))
+    sleep, clock = _clocked()
+    linkedin_probe.run_experiment(req, "burst", 6, 1, 1, sleep=sleep, clock=clock)
+    s = linkedin_probe.summary([json.loads(x) for x in out.read_text(encoding="utf-8").splitlines()])
+    assert s["burst_passed_by_quiet_seconds"] and all(
+        set(v) == {3} for v in s["burst_passed_by_quiet_seconds"].values())
+
+
+def test_steady_asks_at_its_pace_whatever_the_answer(tmp_path, monkeypatch):
+    monkeypatch.setattr(common, "USER_AGENT", "test")
+    out = tmp_path / "probe.jsonl"
+    req = linkedin_probe._Requester(out, _fake(itertools.cycle([200, 429])))
+    sleep, clock = _clocked()
+    linkedin_probe.run_experiment(req, "steady10", 1, 1, 1, sleep=sleep, clock=clock)
+    assert len(out.read_text(encoding="utf-8").splitlines()) == 6

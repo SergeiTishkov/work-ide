@@ -47,6 +47,9 @@ STRATEGIES: Dict[str, tuple] = {
     "with_postings": ("sequential", 1.5, 30, POSTINGS_PER_PAGE),
 }
 
+# Targeted experiments (the second probe): each a block of its own.
+EXPERIMENTS = ("cross", "steady5", "steady10", "steady20", "burst", "poke")
+
 _POSTING_ID_RE = re.compile(r"/jobs/view/(?:[^/?#\"]*?-)?(\d{8,})")
 
 
@@ -66,10 +69,17 @@ class _Requester:
         now = time.monotonic()
         since = round(now - self.last_at, 1) if self.last_at is not None else None
         started = time.monotonic()
-        status, body = self.get(url)
+        got = self.get(url)
+        status, body = got[0], got[1]
+        headers = got[2] if len(got) > 2 else None
         line = {"t": datetime.now(timezone.utc).isoformat(timespec="seconds"), **fields,
                 "after": self.last_status, "since": since, "status": status,
                 "ms": int((time.monotonic() - started) * 1000), "bytes": len(body or "")}
+        if headers and status != 200:
+            # what a 429 says of itself: Retry-After, LinkedIn's and the CDN's own fields
+            line["headers"] = {k: v[:200] for k, v in headers.items()
+                               if k.lower() in ("retry-after", "set-cookie", "server", "content-type")
+                               or k.lower().startswith(("x-li", "x-rate", "ratelimit", "cf-", "x-ratelimit"))}
         with self.out.open("a", encoding="utf-8") as f:
             f.write(json.dumps(line, ensure_ascii=False) + "\n")
         self.last_status, self.last_at = status, time.monotonic()
@@ -81,7 +91,7 @@ def _http_get(url: str) -> tuple:
 
     try:
         resp = requests.get(url, headers={"User-Agent": common.USER_AGENT}, timeout=30)
-        return resp.status_code, resp.text
+        return resp.status_code, resp.text, dict(resp.headers)
     except requests.Timeout:
         return "timeout", ""
     except requests.ConnectionError:
@@ -129,6 +139,105 @@ def run_block(req: _Requester, strategy: str, minutes: float, block: int, cycle:
         sleep(_seconds(pause))
 
 
+class _Pages:
+    """Search pages to ask: one query page by page, the next query at the
+    end of a list; and posting ids seen on the way."""
+
+    def __init__(self) -> None:
+        self.queries = [(k, l) for k in KEYWORDS for l in LOCATIONS]
+        random.shuffle(self.queries)
+        self.q, self.start, self.postings = 0, 0, []
+
+    def current(self) -> tuple:
+        keyword, location = self.queries[self.q % len(self.queries)]
+        return keyword, location, self.start
+
+    def other_query(self) -> tuple:
+        keyword, location = self.queries[(self.q + 1 + random.randrange(len(self.queries) - 1))
+                                         % len(self.queries)]
+        return keyword, location, random.randrange(0, 50, 10)
+
+    def other_page(self) -> tuple:
+        keyword, location, start = self.current()
+        return keyword, location, random.choice([s for s in range(0, 100, 10) if s != start])
+
+    def passed(self, body: str) -> None:
+        import fetch_linkedin
+
+        cards = fetch_linkedin._CARD_RE.findall(body or "")
+        self.postings = (list(dict.fromkeys(_POSTING_ID_RE.findall(body or ""))) + self.postings)[:50]
+        if len(cards) < 10 or self.start >= 90:
+            self.q, self.start = self.q + 1, 0
+        else:
+            self.start += len(cards)
+
+
+def _search(req: "_Requester", pages: _Pages, where: tuple, **tag) -> object:
+    import fetch_linkedin
+
+    keyword, location, start = where
+    status, body = req.ask(fetch_linkedin.search_url(keyword, location, start, WINDOW_DAYS),
+                           kind="search", query=keyword, location=location, page=start // 10 + 1, **tag)
+    if status == 200 and where == pages.current():
+        pages.passed(body)
+    return status
+
+
+def run_experiment(req: "_Requester", name: str, minutes: float, block: int, cycle: int,
+                   sleep: Callable[[float], None] = time.sleep,
+                   clock: Callable[[], float] = time.monotonic) -> None:
+    """cross: after a 429, at once one of the same page, another page of the
+    query, another query, a posting; which of them the limit holds back.
+    steadyN: a request every N s, 429 or not: the pace that goes through.
+    burst: quiet 60-300 s, then a request a second to the first 429: how many
+    a quiet spell buys. poke: after a 429 a request every 3 s to the first
+    200, against the quiet waits of the first probe."""
+    import fetch_linkedin
+
+    pages, end = _Pages(), clock() + minutes * 60
+    tag = {"block": block, "cycle": cycle, "strategy": name}
+    if name.startswith("steady"):
+        gap = float(name[len("steady"):])
+        while clock() < end:
+            _search(req, pages, pages.current(), **tag)
+            sleep(gap)
+        return
+    while clock() < end:
+        if name == "burst":
+            quiet = random.choice([60, 120, 180, 300])
+            sleep(quiet)
+            passed = 0
+            while clock() < end:
+                status = _search(req, pages, pages.current(), quiet=quiet, burst_index=passed, **tag)
+                if status != 200:
+                    break
+                passed += 1
+                sleep(1)
+            continue
+        status = _search(req, pages, pages.current(), **tag)
+        if status == 200:
+            sleep(1)
+            continue
+        if name == "cross":
+            sleep(0.5)
+            target = random.choice(["same", "other_page", "other_query", "posting"])
+            if target == "posting" and pages.postings:
+                req.ask(fetch_linkedin.GUEST_POSTING_URL.format(job_id=random.choice(pages.postings)),
+                        kind="posting", cross=target, **tag)
+            else:
+                where = {"same": pages.current(), "other_page": pages.other_page(),
+                         "other_query": pages.other_query()}.get(target, pages.other_query())
+                _search(req, pages, where, cross=target if target != "posting" else "other_query", **tag)
+            sleep(30)
+        elif name == "poke":
+            waited = 0
+            while clock() < end:
+                sleep(3)
+                waited += 3
+                if _search(req, pages, pages.current(), poke_waited=waited, **tag) == 200:
+                    break
+
+
 def summary(lines: List[dict]) -> dict:
     """Per strategy: its minutes, requests by kind and status, search pages
     through a minute, and how often the request after a 429 went through,
@@ -164,7 +273,20 @@ def summary(lines: List[dict]) -> dict:
         s["search_429_share"] = round(s["search_429"] / asked, 3) if asked else None
         asked = s["posting_ok"] + s["posting_429"]
         s["posting_429_share"] = round(s["posting_429"] / asked, 3) if asked else None
-    return {"strategies": dict(out),
+    cross: Dict[str, List[int]] = defaultdict(lambda: [0, 0])
+    for line in lines:
+        if line.get("cross"):
+            cross[line["cross"]][0] += 1
+            cross[line["cross"]][1] += line.get("status") == 200
+    bursts: Dict[int, List[int]] = defaultdict(list)
+    for line in lines:   # a burst's first refused request: how many went through before it
+        if line.get("quiet") is not None and line.get("status") != 200:
+            bursts[line["quiet"]].append(line.get("burst_index", 0))
+    poke = [line["poke_waited"] for line in lines if line.get("poke_waited") and line.get("status") == 200]
+    return {"cross_after_a_429": {k: {"asked": v[0], "ok": v[1]} for k, v in cross.items()},
+            "burst_passed_by_quiet_seconds": {q: sorted(v) for q, v in sorted(bursts.items())},
+            "poke_seconds_to_a_200": sorted(poke),
+            "strategies": dict(out),
             "after_a_429": {k: {"asked": v[0], "ok": v[1], "share_ok": round(v[1] / v[0], 2)}
                             for k, v in sorted(recovery.items(), key=lambda kv: float(kv[0].strip("<s+")))}}
 
@@ -179,7 +301,8 @@ def main() -> None:
     identity_mod.add_identity_arg(parser)
     parser.add_argument("--block-minutes", type=float, default=10)
     parser.add_argument("--cycles", type=int, default=2)
-    parser.add_argument("--strategies", nargs="*", default=list(STRATEGIES))
+    parser.add_argument("--strategies", nargs="*", default=list(STRATEGIES),
+                        help=f"blocks to run: {', '.join(STRATEGIES)}, {', '.join(EXPERIMENTS)}")
     args = parser.parse_args()
     identity_mod.activate_or_exit(args.identity)
     stamp = datetime.now().strftime("%Y-%m-%d_%H%M%S")
@@ -196,7 +319,10 @@ def main() -> None:
             for strategy in order:
                 block += 1
                 print(f"[{datetime.now():%H:%M:%S}] cycle {cycle}, block {block}: {strategy}", flush=True)
-                run_block(req, strategy, args.block_minutes, block, cycle)
+                if strategy in EXPERIMENTS:
+                    run_experiment(req, strategy, args.block_minutes, block, cycle)
+                else:
+                    run_block(req, strategy, args.block_minutes, block, cycle)
                 lines = [json.loads(x) for x in out.read_text(encoding="utf-8").splitlines() if x.strip()]
                 result = summary(lines)
                 out.with_suffix(".json").write_text(json.dumps(result, indent=1), encoding="utf-8")

@@ -113,5 +113,6 @@ In outline:
 ## Items
 - DONE - The 429 by keyword, country, hour, from the data at hand (above; depth is not in the stats)
 - DONE - `tools/linkedin_probe.py`: strategies in blocks, each request a JSON line, a summary per strategy; tests
+- DONE - The probe's targeted experiments (what the limit keys on, a steady pace, a burst after quiet, pokes after a 429) and the 429's headers; tests
 - TO DO - Run the probe; its numbers here
 - TO DO - With the owner: the waits and the walk's order, from the numbers
