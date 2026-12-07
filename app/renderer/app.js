@@ -3500,6 +3500,7 @@
   // owner, 2026-12-07, task 0155). 'busy' for that, null for no bar.
   function stepPercent(step) {
     if (!step || step.state !== 'running') return null;
+    if (typeof step.percent === 'number') return step.percent;   // the stage's own count (steps.js)
     const found = /\((\d{1,3})%\)/.exec(step.progress || '');
     return found ? Math.min(100, Number(found[1])) : 'busy';
   }

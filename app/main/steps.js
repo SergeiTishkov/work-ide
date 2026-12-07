@@ -116,7 +116,8 @@ class StepTracker {
   begin(step) {
     const began = step.began != null ? step.began : this.now();
     this.close('done', {}, began);
-    this.list.push({ duration: null, note: null, progress: null, ...step, state: 'running', began });
+    this.list.push({ duration: null, note: null, progress: null, counter: null, percent: null, ...step,
+      state: 'running', began });
   }
 
   // at: when it ended, now unless the log says (the next stage's start).
@@ -168,6 +169,15 @@ class StepTracker {
       const step = this.current();
       if (!step || step.agent) return false;
       step.progress = progress[1].trim();
+      // The bar is the stage's own count, its first: a count inside it (a
+      // LinkedIn pair's merge, with its rescore and descriptions) shows as
+      // the step's detail and leaves the bar alone (task 0158; the bar went
+      // 13%, 0%, 64%, 13% as each pair merged).
+      const count = /^(.+?): [\d ]+\/[\d ]+ \((\d{1,3})%\)/.exec(step.progress);
+      if (count && (step.counter == null || step.counter === count[1])) {
+        step.counter = count[1];
+        step.percent = Math.min(100, Number(count[2]));
+      }
       return true;
     }
     if (PIPELINE_END.test(line)) {

@@ -410,28 +410,42 @@ class _Pacer:
 def _fetch_search_page(keyword: str, location: str, start: int, timeout: int,
                          posted_within_days: Optional[int], counts: Optional[dict] = None,
                          pacer: Optional[_Pacer] = None,
-                         say: Optional[Callable[[str], None]] = None) -> str:
+                         say: Optional[Callable[[str], None]] = None,
+                         event: Optional[Callable[..., None]] = None) -> str:
     """One search page; on a 429 or a dropped connection it waits
     (RATE_LIMIT_BACKOFF, one wait longer than the last) and asks again. A long
     walk meets both (2026-10-03: one "connection aborted" in 1 389 requests;
     2026-10-20: a 429 on one page in five), and a wait is cheaper than losing
     the rest of the query. Raises when the last try fails too. `say` is told
     of each wait before it starts (task 0154: a walk waiting out 429s logged
-    nothing for an hour and was taken for hung, 2026-12-07)."""
+    nothing for an hour and was taken for hung, 2026-12-07). `event` is told
+    of each try: its status (an HTTP code, "dropped" or "timeout"), its
+    milliseconds, the try, and the wait after it (EventLog, task 0158)."""
     import requests
 
+    event = event or (lambda **_fields: None)
     for attempt, wait in enumerate((*RATE_LIMIT_BACKOFF, None), 1):
+        started = time.monotonic()
+        took = lambda: int((time.monotonic() - started) * 1000)  # noqa: E731
         try:
-            return _fetch_page(keyword, location, start, timeout, posted_within_days)
+            page = _fetch_page(keyword, location, start, timeout, posted_within_days)
+            event(status=200, ms=took(), attempt=attempt)
+            return page
         except requests.HTTPError as exc:
-            if getattr(exc.response, "status_code", None) != 429 or wait is None:
+            code = getattr(exc.response, "status_code", None)
+            if code != 429 or wait is None:
+                event(status=code, ms=took(), attempt=attempt, gave_up=True)
                 raise
+            event(status=429, ms=took(), attempt=attempt, wait=wait)
             reason = "rate_limited"
             if pacer is not None:
                 pacer.limited()
-        except (requests.ConnectionError, requests.Timeout):
+        except (requests.ConnectionError, requests.Timeout) as exc:
+            status = "timeout" if isinstance(exc, requests.Timeout) else "dropped"
             if wait is None:
+                event(status=status, ms=took(), attempt=attempt, gave_up=True)
                 raise
+            event(status=status, ms=took(), attempt=attempt, wait=wait)
             reason = "dropped"
         if counts is not None:
             counts[reason] = counts.get(reason, 0) + 1
@@ -442,6 +456,44 @@ def _fetch_search_page(keyword: str, location: str, start: int, timeout: int,
                 f"then try {attempt + 1} of {len(RATE_LIMIT_BACKOFF) + 1}{total}")
         time.sleep(wait)
     raise AssertionError("unreachable")
+
+
+class EventLog:
+    """What the LinkedIn walk does, one JSON line per event (task 0158), for
+    tools/linkedin_watch.py and for an agent reading the run: the walk
+    (walk_start, walk_end), each pair (pair_start, pair_end), each try of a
+    page (request: status, ms, attempt, wait), each page read (page: cards,
+    parsed, fresh, new), each query given up (query_failed), each merge of
+    the pipeline (merge, merge_busy, merge_failed). Every line carries `t`
+    (UTC) and `kind`. Appended line by line, so a run cut short leaves what
+    it did; never raises: the run goes on without it."""
+
+    def __init__(self, path: Optional[Path] = None) -> None:
+        self.path = Path(path) if path else None
+        self.broken = False
+
+    def __call__(self, kind: str, **fields) -> None:
+        if self.path is None or self.broken:
+            return
+        from datetime import datetime, timezone
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            line = json.dumps({"t": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                               "kind": kind, **fields}, ensure_ascii=False)
+            with self.path.open("a", encoding="utf-8") as out:
+                out.write(line + "\n")
+        except Exception as exc:  # noqa: BLE001
+            self.broken = True
+            common.eprint(f"[linkedin] events not written to {self.path}: {exc}")
+
+
+def events_path() -> Path:
+    """Where a LinkedIn run writes its EventLog: the identity's runs folder,
+    one file a run."""
+    from datetime import datetime
+
+    common.require_identity()
+    return common.DATA_DIR / "runs" / f"linkedin_events_{datetime.now():%Y-%m-%d_%H%M%S}.jsonl"
 
 
 class _Walk:
@@ -470,6 +522,7 @@ class _Walk:
         # estimate (task 0155): `pair_budget` is the current pair's estimated
         # pages, `pair_pages` the pages it has read; `pair_said` names it.
         self.tick = None
+        self.event = EventLog()
         self.pair_budget: Optional[int] = None
         self.pair_pages = 0
         self.pair_said = ""
@@ -502,18 +555,21 @@ class _Walk:
         seen_here = set()
         holes = 0
         for _ in range(self.max_pages):
+            where = {"query": keyword, "location": location, "page": start // 10 + 1}
             try:
-                page_html = _fetch_search_page(keyword, location, start, self.timeout,
-                                                 self.posted_within_days, self.counts, self.pacer,
-                                                 self.say)
+                page_html = _fetch_search_page(
+                    keyword, location, start, self.timeout, self.posted_within_days, self.counts,
+                    self.pacer, self.say, event=lambda **fields: self.event("request", **where, **fields))
             except Exception as exc:  # noqa: BLE001
                 self.errors.append(f"{keyword}/{location}: {type(exc).__name__}")
+                self.event("query_failed", **where, error=f"{type(exc).__name__}: {exc}"[:300])
                 return False
             self.pacer.passed()
             self.pacer.wait()
 
             cards = _CARD_RE.findall(page_html)
             if not cards:
+                self.event("page", **where, cards=0, bytes=len(page_html), ceiling=start >= RESULTS_CEILING)
                 if start >= RESULTS_CEILING:
                     return True                 # the ceiling, not the end of the list
                 # A page now and then comes back empty in the middle of a list
@@ -541,10 +597,12 @@ class _Walk:
                 else:
                     self.tick.pulse(text)
 
-            fresh_here = 0
+            fresh_here = parsed = 0
+            found_before = self.found
             asked = f"{keyword} @ {location}"
             for card in cards:
                 rec = _card_to_common_schema(card, location, market)
+                parsed += rec is not None
                 if rec is None or rec["url"] in seen_here:
                     continue
                 seen_here.add(rec["url"])
@@ -559,6 +617,8 @@ class _Walk:
                 self.by_url[rec["url"]] = rec
                 self.records.append(rec)
                 self.found += 1
+            self.event("page", **where, cards=len(cards), parsed=parsed, fresh=fresh_here,
+                       new=self.found - found_before)
             # Past the end of a list the guest search may repeat cards it has
             # already served. Only this query's own cards count: a page of
             # vacancies another query already found is still a page that
@@ -796,7 +856,8 @@ def walk_pairs(pairs: List[tuple], on_pair: Callable[[str, str, List[dict], dict
                max_pages: int = MAX_PAGES, split_at_ceiling: bool = True,
                timeout: int = common.DEFAULT_TIMEOUT,
                query_stats_to: Optional[Path] = None,
-               expected_pages: Optional[List[int]] = None) -> str:
+               expected_pages: Optional[List[int]] = None,
+               events: Optional[EventLog] = None) -> str:
     """The LinkedIn run's walk, pair by pair (task 0153): for each
     (keyword, country, days) in the order given, its queries are read (split
     at the ceiling, as fetch() does) for the postings of its own last `days`,
@@ -817,6 +878,9 @@ def walk_pairs(pairs: List[tuple], on_pair: Callable[[str, str, List[dict], dict
 
     expected = list(expected_pages or [PAGES_PER_PAIR_GUESS] * len(pairs))
     walk = _Walk(max_pages, None, timeout)
+    if events is not None:
+        walk.event = events
+    walk.event("walk_start", pairs=len(pairs), pages_estimated=sum(expected))
     tick = walk.tick = progress.Progress(sum(expected), "linkedin pages (estimated)")
     stats_path = Path(query_stats_to) if query_stats_to else None
     for number, ((keyword, location, days), budget) in enumerate(zip(pairs, expected), 1):
@@ -826,6 +890,8 @@ def walk_pairs(pairs: List[tuple], on_pair: Callable[[str, str, List[dict], dict
         walk.pair_said = f"pair {number}/{len(pairs)}: "
         errors_before, cards_before = len(walk.errors), walk.cards_seen
         started_at = datetime.now(timezone.utc)
+        walk.event("pair_start", number=number, of=len(pairs), keyword=keyword, location=location,
+                   days=days, pages_estimated=budget, counted=tick.done)
         tick.say(f"pair {number}/{len(pairs)}: reading {keyword} / {location}, the last {days} days, "
                  f"~{budget} pages")
         walk.pair(keyword, location, split_at_ceiling)
@@ -837,6 +903,10 @@ def walk_pairs(pairs: List[tuple], on_pair: Callable[[str, str, List[dict], dict
                                f"{walk.cards_seen - cards_before} cards received, none could be parsed")
             errors = walk.errors[errors_before:]
         _write_stats(stats_path, walk, days)
+        walk.event("pair_end", number=number, of=len(pairs), keyword=keyword, location=location,
+                   pages=walk.pair_pages, pages_estimated=budget, vacancies=len(walk.records),
+                   failed=bool(errors), errors=errors[:5],
+                   seconds=round((datetime.now(timezone.utc) - started_at).total_seconds()))
         on_pair(keyword, location, walk.records,
                 {"started_at": started_at.isoformat(), "days": days, "failed": bool(errors),
                  "errors": errors})
@@ -850,6 +920,7 @@ def walk_pairs(pairs: List[tuple], on_pair: Callable[[str, str, List[dict], dict
         note += f"; connection dropped {walk.counts['dropped']} times"
     if walk.errors:
         note += "; errors: " + "; ".join(walk.errors[:3])
+    walk.event("walk_end", note=note)
     return note
 
 

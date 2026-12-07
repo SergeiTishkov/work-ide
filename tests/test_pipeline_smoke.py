@@ -506,6 +506,11 @@ def test_the_linkedin_run_merges_each_pair_as_it_is_read(isolated_data_dir, monk
     walked = pipeline.walk_linkedin()
     assert walks == [[(".NET", "United Kingdom", 7), (".NET", "Germany", 7)]], \
         "no collection known: the full window"
+    # each merge is in the run's event log (task 0158)
+    import linkedin_watch
+    events = linkedin_watch.read_events(linkedin_watch.newest_log(common.DATA_DIR / "runs"))
+    merges = [e for e in events if e["kind"] == "merge"]
+    assert [(e["entries"], e["new"], e["covered"]) for e in merges] == [(1, 1, 1), (1, 1, 1)]
     assert len(seen["described"]) == 1, "a pair's merge reads the pages of its own vacancies"
     state = common.load_json(common.STATE_PATH, default={})
     assert set(state["linkedin_pairs"]) == {".NET @ United Kingdom", ".NET @ Germany"}

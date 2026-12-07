@@ -101,6 +101,21 @@ cards, vacancies new to this fetch, 429s, whether it failed or reached the
 ceiling, and seconds. The fetch's note counts the queries that brought
 nothing new. It is there to choose the pairs worth asking from numbers.
 
+**The run's event log** (task 0158). The LinkedIn run writes one JSON line
+for each try of a page (`request`: the status, 200, 429, `dropped` or
+`timeout`, its milliseconds, the try, the wait after it), each page read
+(`page`: cards, parsed, fresh, new), each query given up, each pair
+(`pair_start`, `pair_end`: its pages against the estimate, its vacancies,
+its errors, its seconds) and each merge (`merge`, `merge_busy`,
+`merge_failed`), to `data/identities/<prefix>/runs/linkedin_events_<time>.jsonl`;
+the run's log names the file. `python tools/linkedin_watch.py --identity
+<prefix> [--minutes 30] [--json]` sums up the newest: where the walk is,
+the pages against the estimate, the requests by status and the share of
+429s over the run and the last minutes, the seconds waited, the pages
+empty or with cards none of which parsed, the vacancies found and merged.
+In the app the step's bar is the stage's own count, its first: the counts
+of a pair's merge inside the fetch show as the step's detail.
+
 **Which searches found a vacancy.** "Nothing new" hides a pair whose
 vacancies another pair found first. Each vacancy carries `found_by`, every
 search that ever served it ("<keyword> @ <place>", kept across runs; since

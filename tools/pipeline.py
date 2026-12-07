@@ -1251,18 +1251,35 @@ def walk_linkedin(log_path: Optional[Path] = None) -> Optional[dict]:
     keywords, locations = fetch_linkedin.plan_pairs(params.get("keywords"), params.get("locations"),
                                                     params.get("skip_locations"))
     budget, totals, failed = PairBudget(len(keywords) * len(locations)), {}, []
+    # Every request, page, pair and merge, one JSON line each (task 0158):
+    # tools/linkedin_watch.py sums it up.
+    events = fetch_linkedin.EventLog(fetch_linkedin.events_path())
+    progress.log(f"   LinkedIn events: {events.path} (python tools/linkedin_watch.py "
+                 f"--identity {common.ACTIVE_IDENTITY})")
 
     def merge_now() -> None:
         # A failed merge leaves the pairs pending and the walk going: the
         # merge at the end tries again and says why it fails.
         if failed:
             return
+        waiting = len(load_pending())
+        if not waiting:
+            return
+        before = {k: totals.get(k, 0) for k in ("new", "updated", "covered", "pages_read")}
+        started = time.monotonic()
         try:
-            merge_pending(budget, totals, log_path)
+            merged = merge_pending(budget, totals, log_path)
         except Exception as exc:  # noqa: BLE001
             failed.append(exc)
+            events("merge_failed", entries=waiting, error=f"{type(exc).__name__}: {exc}"[:300])
             progress.log(f"   the merge of the read pairs failed ({type(exc).__name__}: "
                          f"{exc}); they wait for the end of the walk")
+            return
+        if not merged:
+            events("merge_busy", entries=waiting)
+            return
+        events("merge", entries=waiting, seconds=round(time.monotonic() - started),
+               **{k: totals.get(k, 0) - v for k, v in before.items()})
 
     with runstate.LinkedInFetch():
         # What an earlier run read is merged, and its pairs covered, before
@@ -1286,7 +1303,8 @@ def walk_linkedin(log_path: Optional[Path] = None) -> Optional[dict]:
                 split_at_ceiling=params.get("split_at_ceiling", True),
                 query_stats_to=fetch_linkedin.query_stats_path(),
                 expected_pages=fetch_linkedin.estimate_pages(
-                    pairs, fetch_linkedin.pages_read_before(common.DATA_DIR / "runs")))
+                    pairs, fetch_linkedin.pages_read_before(common.DATA_DIR / "runs")),
+                events=events)
             st.note = (f"{progress.number(totals.get('new', 0))} new, "
                        f"{totals.get('covered', 0)} of {len(pairs)} pairs covered")
     return {"pairs": len(pairs), "days": days, "note": note, "budget": budget, "totals": totals}

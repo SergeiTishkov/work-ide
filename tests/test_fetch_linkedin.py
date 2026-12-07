@@ -478,6 +478,38 @@ def test_the_walk_counts_pages_against_the_estimate_from_its_start(monkeypatch):
                in line for line in said[second:])
 
 
+def test_the_walk_writes_each_request_page_and_pair_to_its_event_log(monkeypatch, tmp_path):
+    """Task 0158: how many 429s, how many pages read, how many came back
+    empty or unparsed, per pair, for an agent and tools/linkedin_watch.py."""
+    import json
+
+    fake, _ = _pages(15)
+    limited, _ = _limited(1, fake)
+    _sleeps(monkeypatch, limited)
+    events = fetch_linkedin.EventLog(tmp_path / "runs" / "linkedin_events.jsonl")
+    fetch_linkedin.walk_pairs([("C#", "UK", 3)], lambda *_: None, split_at_ceiling=False,
+                              expected_pages=[2], events=events)
+    lines = [json.loads(line) for line in events.path.read_text(encoding="utf-8").splitlines()]
+    kinds = [e["kind"] for e in lines]
+    assert kinds[0] == "walk_start" and kinds[1] == "pair_start" and kinds[-1] == "walk_end"
+    assert kinds[-2] == "pair_end"
+    requests = [e for e in lines if e["kind"] == "request"]
+    assert [(e["status"], e["attempt"], e.get("wait")) for e in requests[:2]] == [(429, 1, 30), (200, 2, None)]
+    assert all(e["query"] == "C#" and e["location"] == "UK" and "ms" in e and e["t"] for e in requests)
+    pages = [e for e in lines if e["kind"] == "page"]
+    assert [(e["page"], e["cards"], e["parsed"], e["new"]) for e in pages[:2]] == [(1, 10, 10, 10), (2, 10, 10, 5)]
+    end = lines[-2]
+    assert (end["pages"], end["pages_estimated"], end["vacancies"], end["failed"]) == (3, 2, 15, False)
+
+
+def test_an_event_log_that_cannot_be_written_does_not_stop_the_walk(monkeypatch, tmp_path):
+    (tmp_path / "file").write_text("", encoding="utf-8")
+    events = fetch_linkedin.EventLog(tmp_path / "file" / "events.jsonl")   # a folder that is a file
+    events("walk_start", pairs=1)
+    events("pair_start", number=1)
+    assert events.broken
+
+
 def test_the_estimate_is_what_each_pair_read_before_in_proportion_to_its_days(tmp_path):
     import json
 

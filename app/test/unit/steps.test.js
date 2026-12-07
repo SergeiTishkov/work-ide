@@ -49,6 +49,26 @@ test("a log read again after the app's restart keeps its steps' times from the l
   assert.equal(late.steps()[0].began, at(23, 50, 0));
 });
 
+test("the step's bar is the stage's own count; a count inside it does not move it (task 0158)", () => {
+  const steps = new StepTracker({ agent: false });
+  steps.feed('  | [16:10:26] >> fetch LinkedIn (189 pairs, each for the days since its own collection: 3-7)');
+  steps.feed('  | [16:10:26]    linkedin pages (estimated): 0/3 433 (0%)');
+  steps.feed('  | [16:10:26]    linkedin pages (estimated): 0/3 433 (0%) - pair 1/189: reading C# / UK, the last 7 days, ~16 pages');
+  steps.feed('  | [16:40:00]    linkedin pages (estimated): 412/3 433 (12%), ~5:00:00 left - pair 9/189: C# / DE, page 3');
+  steps.feed('  | [16:41:00]    rescore: 0/120 (0%)');
+  steps.feed('  | [16:41:20]    descriptions: 30/40 (75%), ~10 s left');
+  let step = steps.steps()[0];
+  assert.equal(step.percent, 12, 'the merge of a pair leaves the bar where the walk is');
+  assert.match(step.progress, /^descriptions: 30\/40/, 'and shows as the detail');
+  steps.feed('  | [16:45:00]    linkedin pages (estimated): 450/3 433 (13%) - 429 on C# / DE, page 4: waiting 30 s');
+  step = steps.steps()[0];
+  assert.equal(step.percent, 13);
+  steps.feed('  | [17:00:00] ok fetch LinkedIn - 50:00');
+  steps.feed('  | [17:00:01] >> load the knowledge base');
+  steps.feed('  | [17:00:01]    load: 0/236 965 (0%)');
+  assert.equal(steps.steps()[1].percent, 0, 'each stage its own count');
+});
+
 test('the fast cycle ends with the summary by the agent instead of the checklist', () => {
   const steps = new StepTracker();
   steps.feed('> Bash: python tools/pipeline.py --identity sharp --top --skip-contracts');
