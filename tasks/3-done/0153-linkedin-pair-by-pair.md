@@ -69,3 +69,5 @@ only its own vacancies.
 - A pair without its own coverage does not fall back to
   `sources.linkedin.last_success` once any pair has one: each pair's merge
   moves it to now, so the pairs not read yet passed for read.
+- The merge's log line names up to three pairs, else counts them (the
+  first adopted walk listed 126).

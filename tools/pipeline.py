@@ -1221,7 +1221,9 @@ def merge_pending(budget: PairBudget, totals: dict, log_path: Optional[Path] = N
             return False
         counts = merge_linkedin_pairs(entries, budget, totals)
         drop_merged(len(entries))
-    progress.log(f"   merged {', '.join(names) if names else 'what an older run kept'}: "
+    said = (", ".join(names) if 0 < len(names) <= 3 else f"{len(names)} pairs" if names
+            else "what an older run kept")
+    progress.log(f"   merged {said}: "
                  f"{counts['new']} new, {counts['updated']} updated, "
                  f"{int(counts['read'].get('considered') or 0)} pages read, {counts['covered']} covered")
     return True
