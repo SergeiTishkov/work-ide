@@ -78,6 +78,17 @@ seconds of the queries before.
   1.37, at most 12). The try after a 30 s wait went through 175 times of
   204, after 60 s 23 of 30, after 120 s 4 of 7. The first try after a
   page that went through met a 429 in 205 of 340.
+- Other LinkedIn requests from the machine, from the base (each LinkedIn
+  record keeps only its last link check and its last description read,
+  so these are lower bounds): on 2026-11-13 the rest run's link check
+  sent 115 642 HEAD requests to /jobs/view/, 429 to all but 2 468 (task
+  0127 stopped it on 2026-11-20). Since then, by day: 30-860 posting
+  checks (availability, guest fragment) and 300-1 600 description reads,
+  up to 528 of them failed (2026-12-04). Description reads and
+  availability checks do not take the LinkedIn lock: they run beside a
+  walk, on the same address. The high-429 period began with the first
+  walk after 2026-11-13, but 2026-11-27 was low (0.07), so this does not
+  explain it on its own.
 - So the walk's pace is its own cycle: a 429, 30 s, one page, the next
   request meets a 429. Whether a shorter wait goes through as often is
   what the probe measures first.
