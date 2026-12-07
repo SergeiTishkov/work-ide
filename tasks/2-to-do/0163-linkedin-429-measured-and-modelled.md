@@ -93,6 +93,44 @@ seconds of the queries before.
   request meets a 429. Whether a shorter wait goes through as often is
   what the probe measures first.
 
+## The first probe (2026-12-08, 01:25-03:46 local, sharp)
+Seven strategies, two cycles of 10-minute blocks in random order, 1 408
+requests (`runs/linkedin_probe_2026-12-08_012421.jsonl`). Search pages that
+went through per minute, and the 429 share of search requests:
+
+| strategy | pause after 200 / wait after 429 | pages/min | 429 share |
+|---|---|---|---|
+| walk (today's waits, no pacer) | 1.5 s / 30 s | 5.49 | 0.24 |
+| wait10 | 1.5 s / 10 s | 10.76 | 0.25 |
+| wait5 | 1.5 s / 5 s | 15.98 | 0.24 |
+| slow | 8 s / 15 s | 3.21 | 0.40 |
+| mixed (random query and page) | 1.5 s / 30 s | 4.47 | 0.28 |
+| chaos (random pages, random pauses) | 1-8 s / 5-20 s | 3.83 | 0.45 |
+| with_postings (3 fragments a page) | 1.5 s / 30 s | 2.51 | 0.08 (fragments 0.16) |
+
+What the requests show:
+- The 429 share stays about 0.25 from 6 to 21 requests a minute; the pages
+  that go through grow with the pace. Waiting 30 s after a 429 bought
+  nothing: the request after a 5 s wait went through as often (0.75) as
+  after 30 s (0.72).
+- Slower is worse, not better: after a 200, a request 7-10 s later met a
+  429 in 0.58 of cases, one 1.5 s later in 0.24. Random order and random
+  pauses (mixed, chaos) brought more 429s, not fewer.
+- The chance of a 429 grows with the run of 200s before it: 0.19 after 2,
+  0.37 after 4, 0.51 after 6, 0.74 after 7; and with the time since the
+  last 429: 0.20 under 15 s, 0.52 at 20-30 s. No cycle tied to the clock
+  (shares by phase of 10 s to 10 min are flat).
+- Keyword and country: .NET developer 0.30, C# developer 0.28, AI engineer
+  0.27, forward deployed engineer 0.25; Netherlands 0.33, others 0.25. Page
+  depth 1-10: flat (0.18-0.32).
+- A 429 answers faster (median 375 ms against 593 ms for a 200) and is the
+  same 24 633-byte page every time. Runs of 429s are short: 182 single,
+  64 of two, 16 of three or more.
+- The 429 comes from LinkedIn behind Cloudflare: `Server: cloudflare`,
+  `X-Li-Fabric` prod-lva1 or prod-ltx1 (two data centres), a `__cf_bm`
+  cookie set. The fetcher asks with a new connection and no cookies every
+  time; a browser keeps both.
+
 ## Implementation
 In outline:
 1. From the data at hand, no new requests: the 429 share by keyword,
@@ -125,5 +163,7 @@ In outline:
 - DONE - The 429 by keyword, country, hour, from the data at hand (above; depth is not in the stats)
 - DONE - `tools/linkedin_probe.py`: strategies in blocks, each request a JSON line, a summary per strategy; tests
 - DONE - The probe's targeted experiments (what the limit keys on, a steady pace, a burst after quiet, pokes after a 429) and the 429's headers; tests
-- TO DO - Run the probe; its numbers here
+- DONE - The first probe run (strategies); its numbers above
+- DONE - The third probe's strategies: a 3 s wait, a 0.5 s pace, a session (connection and cookies kept) against a new connection, the data centre of every answer; test
+- TO DO - The second probe (experiments) and the third; their numbers here
 - TO DO - With the owner: the waits and the walk's order, from the numbers

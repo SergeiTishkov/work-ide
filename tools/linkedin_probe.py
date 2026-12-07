@@ -45,7 +45,15 @@ STRATEGIES: Dict[str, tuple] = {
     "chaos": ("mixed", (1, 8), (5, 20), 0),       # random pages, random pauses
     "slow": ("sequential", 8, 15, 0),
     "with_postings": ("sequential", 1.5, 30, POSTINGS_PER_PAGE),
+    # the third probe: a short wait after a 429, a quicker pace, and the
+    # same two through one session (its connection and cookies kept, as a
+    # browser keeps them) against a new connection a request
+    "retry3": ("sequential", 1.5, 3, 0),
+    "fast": ("sequential", 0.5, 3, 0),
+    "session3": ("sequential", 1.5, 3, 0),
+    "session_fast": ("sequential", 0.5, 3, 0),
 }
+SESSION_STRATEGIES = ("session3", "session_fast")
 
 # Targeted experiments (the second probe): each a block of its own.
 EXPERIMENTS = ("cross", "steady5", "steady10", "steady20", "burst", "poke")
@@ -75,6 +83,9 @@ class _Requester:
         line = {"t": datetime.now(timezone.utc).isoformat(timespec="seconds"), **fields,
                 "after": self.last_status, "since": since, "status": status,
                 "ms": int((time.monotonic() - started) * 1000), "bytes": len(body or "")}
+        if headers:
+            # which of LinkedIn's data centres answered, on every answer
+            line["fabric"] = headers.get("X-Li-Fabric")
         if headers and status != 200:
             # what a 429 says of itself: Retry-After, LinkedIn's and the CDN's own fields
             line["headers"] = {k: v[:200] for k, v in headers.items()
@@ -86,16 +97,26 @@ class _Requester:
         return status, body
 
 
-def _http_get(url: str) -> tuple:
+def _http_get(url: str, session=None) -> tuple:
     import requests
 
     try:
-        resp = requests.get(url, headers={"User-Agent": common.USER_AGENT}, timeout=30)
+        resp = (session or requests).get(url, headers={"User-Agent": common.USER_AGENT}, timeout=30)
         return resp.status_code, resp.text, dict(resp.headers)
     except requests.Timeout:
-        return "timeout", ""
+        return "timeout", "", None
     except requests.ConnectionError:
-        return "dropped", ""
+        return "dropped", "", None
+
+
+def _getter(strategy: str) -> Callable[[str], tuple]:
+    """A new connection a request, or one session for the block."""
+    if strategy not in SESSION_STRATEGIES:
+        return _http_get
+    import requests
+
+    session = requests.Session()
+    return lambda url: _http_get(url, session)
 
 
 def run_block(req: _Requester, strategy: str, minutes: float, block: int, cycle: int,
@@ -282,10 +303,16 @@ def summary(lines: List[dict]) -> dict:
     for line in lines:   # a burst's first refused request: how many went through before it
         if line.get("quiet") is not None and line.get("status") != 200:
             bursts[line["quiet"]].append(line.get("burst_index", 0))
+    fabrics: Dict[str, List[int]] = defaultdict(lambda: [0, 0])
+    for line in lines:
+        if line.get("fabric"):
+            fabrics[line["fabric"]][0] += 1
+            fabrics[line["fabric"]][1] += line.get("status") == 429
     poke = [line["poke_waited"] for line in lines if line.get("poke_waited") and line.get("status") == 200]
     return {"cross_after_a_429": {k: {"asked": v[0], "ok": v[1]} for k, v in cross.items()},
             "burst_passed_by_quiet_seconds": {q: sorted(v) for q, v in sorted(bursts.items())},
             "poke_seconds_to_a_200": sorted(poke),
+            "by_fabric": {k: {"asked": v[0], "429": v[1]} for k, v in sorted(fabrics.items())},
             "strategies": dict(out),
             "after_a_429": {k: {"asked": v[0], "ok": v[1], "share_ok": round(v[1] / v[0], 2)}
                             for k, v in sorted(recovery.items(), key=lambda kv: float(kv[0].strip("<s+")))}}
@@ -319,6 +346,7 @@ def main() -> None:
             for strategy in order:
                 block += 1
                 print(f"[{datetime.now():%H:%M:%S}] cycle {cycle}, block {block}: {strategy}", flush=True)
+                req.get = _getter(strategy)
                 if strategy in EXPERIMENTS:
                     run_experiment(req, strategy, args.block_minutes, block, cycle)
                 else:

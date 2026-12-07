@@ -97,3 +97,36 @@ def test_steady_asks_at_its_pace_whatever_the_answer(tmp_path, monkeypatch):
     sleep, clock = _clocked()
     linkedin_probe.run_experiment(req, "steady10", 1, 1, 1, sleep=sleep, clock=clock)
     assert len(out.read_text(encoding="utf-8").splitlines()) == 6
+
+
+def test_a_session_block_keeps_one_session_and_every_answer_names_its_fabric(tmp_path, monkeypatch):
+    import requests
+
+    monkeypatch.setattr(common, "USER_AGENT", "test")
+    sessions = []
+
+    class FakeResp:
+        def __init__(self, status):
+            self.status_code, self.text = status, ""
+            self.headers = {"X-Li-Fabric": "prod-lva1" if status == 200 else "prod-ltx1"}
+
+    class FakeSession:
+        def __init__(self):
+            sessions.append(self)
+            self.statuses = iter([200, 429, 200])
+
+        def get(self, url, **kw):
+            return FakeResp(next(self.statuses))
+
+    monkeypatch.setattr(requests, "Session", FakeSession)
+    assert linkedin_probe._getter("fast") is linkedin_probe._http_get
+    get = linkedin_probe._getter("session3")
+    out = tmp_path / "probe.jsonl"
+    req = linkedin_probe._Requester(out, get)
+    for _ in range(3):
+        req.ask("https://x", kind="search", strategy="session3", cycle=1, block=1)
+    lines = [json.loads(x) for x in out.read_text(encoding="utf-8").splitlines()]
+    assert len(sessions) == 1, "one session for the block"
+    assert [x["fabric"] for x in lines] == ["prod-lva1", "prod-ltx1", "prod-lva1"]
+    assert linkedin_probe.summary(lines)["by_fabric"] == {"prod-ltx1": {"asked": 1, "429": 1},
+                                                          "prod-lva1": {"asked": 2, "429": 0}}
