@@ -76,9 +76,8 @@ asked for before it. Its format, parsed by read_log():
     File: CV Ivan Petrov Senior Full Stack Engineer
 
 "Revised after an automatic review." marks a version made from the previous
-one with a reviewing model's remarks: requirements of the vacancy the parent
-CV answers but the CV left out or buried (task 0115). The remarks are not the
-person's words and no fact comes from them.
+one with a reviewing model's remarks (task 0115, a one-off experiment of
+2026-11-14). It is no longer written; the logs of that day keep it.
 
 "File:" is the name of that version's files, without the extension (task
 0116): a tailored CV is named after its headline, so the name changes from
@@ -345,14 +344,12 @@ class Document:
 
     def publish(self, files: List[Path], *, message: Optional[str], previous_failed: bool,
                 failed_reason: Optional[str], now: Optional[datetime] = None,
-                auto: bool = False, anew: bool = False, stem: Optional[str] = None,
-                reviewed: bool = False) -> dict:
+                auto: bool = False, anew: bool = False, stem: Optional[str] = None) -> dict:
         """Moves the current pair into Old versions (as "V<n>" or "V<n>
         failed", under its own name), copies the new files in as the current
         ones, named `stem` (the fixed name when None), and appends the new
         version to the log with its "File:" line, "Made automatically." when
-        `auto` (the batch made it), "Made anew" when `anew`, "Revised after
-        an automatic review." when `reviewed`. Returns
+        `auto` (the batch made it), "Made anew" when `anew`. Returns
         {"version", "files"}."""
         entries = self.entries()
         old_stem = self.current_stem()
@@ -391,7 +388,7 @@ class Document:
         stamp = (now or datetime.now()).strftime("%Y-%m-%d %H:%M")
         entries.append({"version": version, "at": stamp, "failed": False,
                         "message": (message or "").strip() or None, "failed_reason": None,
-                        "auto": bool(auto), "anew": bool(anew), "reviewed": bool(reviewed),
+                        "auto": bool(auto), "anew": bool(anew), "reviewed": False,
                         "file": new_stem})
         # the errors in between are dropped: they made nothing, and the log
         # now ends with a version

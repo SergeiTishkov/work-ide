@@ -90,4 +90,18 @@ both. In the two 3-page CVs the added text pushed other bullets out under
 - DONE - `cv_tailor.py --review FILE` and the queue's `review` arg: a version revised with the review's misses and strengths, the current version as the mould; tests
 - DONE - Run the revision for the CVs whose review holds a real miss; compare before and after
 - DONE - Report to the owner
-- TO DO - The owner decides whether the review becomes a step of the generation
+- DONE - The owner decided (2026-12-07): the Sonnet review does not become a step; it is removed (`--review`, the queue's `review` arg, the prompt's review section); the logs of 2026-11-14 keep their "Revised after an automatic review." line
+- DONE - The measurement of the generation goes on in task 0162
+
+________________________________________________________________________
+
+## Comments
+
+### Comment 2026-12-07
+The owner: the Sonnet idea was weak, the model makes mistakes of its own.
+What looks strong is evals of the Opus generation itself: find where the
+CVs went wrong, generate again, see which errors remain, change the prompt,
+measure again. That work is task 0162, "Evals for CV generation". The
+measurements of 2026-11-14 above were made before the changes of
+2026-11-17..24 (the Summary budget, Technologies, the title, the missing
+description read first), so their error counts may be out of date.

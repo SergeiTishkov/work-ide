@@ -571,17 +571,6 @@ def test_a_cv_regenerated_for_the_batch_is_made_anew():
 
 
 
-def test_a_cv_revised_after_a_review_gets_the_reviews_file():
-    """Task 0115."""
-    py = "py"
-    cv = taskd.command(task("cv", vacancy_id="abc", args={"auto": True, "review": "C:/r/abc.json"}), python=py)
-    assert cv.argv[-3:] == ["--auto", "--review", "C:/r/abc.json"]
-    for bad in (task("letter", vacancy_id="abc", args={"review": "x.json"}),
-                task("cv", vacancy_id="abc", args={"review": {"misses": []}})):
-        with pytest.raises(ValueError):
-            taskd.command(bad, python=py)
-
-
 def test_own_code_names_a_tools_file_changed_since_it_was_seen(tmp_path, monkeypatch):
     """Task 0110."""
     source = tmp_path / "some_tool.py"
