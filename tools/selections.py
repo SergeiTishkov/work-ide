@@ -200,18 +200,10 @@ def record(vacancies: dict, state: Optional[dict] = None, kind: str = "run") -> 
     listed = listed_vacancies(vacancies)
     views, items = [], []
     for v in listed:
-        vid = v["id"]
-        if vid in picks:
+        if v["id"] in picks:
             continue
-        c = v.get("computed") or {}
-        cls = c["classification"]
         views.append(_view_row(v))
-        group = report.market_group(v)
-        for segment in configured:
-            if segment.holds(group, claimed):
-                items.append((segment.slug, vid, cls, class_position[cls],
-                              report.TOP_N_PER_SECTION, int(c.get("score") or 0),
-                              report._eligibility_rank(v)))
+        items.extend(_listed_items(v, configured, claimed, class_position))
     for vid in picks:
         v = vacancies.get(vid)
         if _pick_listed(v):
@@ -237,6 +229,53 @@ def record(vacancies: dict, state: Optional[dict] = None, kind: str = "run") -> 
         write_source_sites(conn)
         write_company_kinds(conn)
         write_listed_classes(conn, prefix)
+    return selection_id
+
+
+def _listed_items(v: dict, configured, claimed, class_position: dict) -> list:
+    """The selection rows of one listed vacancy: one per market that holds it."""
+    import report
+
+    c = v.get("computed") or {}
+    cls = c["classification"]
+    group = report.market_group(v)
+    return [(segment.slug, v["id"], cls, class_position[cls], report.TOP_N_PER_SECTION,
+             int(c.get("score") or 0), report._eligibility_rank(v))
+            for segment in configured if segment.holds(group, claimed)]
+
+
+def list_in_latest(vacancies: dict) -> Optional[int]:
+    """The given vacancies listed in the active identity's latest selection as
+    record() would list them, and those of them no longer listed taken out of
+    it; returns the selection's id, None when there is none yet.
+
+    For the LinkedIn run's merge of one pair (task 0153): its vacancies show
+    as soon as the pair is read, not after a rebuild of the whole base at the
+    end of the walk, which records a selection of its own. The rows of
+    other vacancies are not touched; near-duplicates are marked at that
+    rebuild. The person's picks keep their own rows (add_by_hand).
+    Must be called after kb.save_vacancies()."""
+    import report
+    import segments as segments_mod
+
+    configured = _configured_segments()
+    claimed = segments_mod._claimed_groups(configured)
+    class_position = {cls: i for i, cls in enumerate(report.LISTED_CLASSES)}
+    picks = load_picks()
+    ids = [vid for vid in vacancies if vid not in picks]
+    listed = [v for v in listed_vacancies({vid: vacancies[vid] for vid in ids})]
+    with db.session() as conn:
+        selection_id = latest_selection_id(conn)
+        if selection_id is None:
+            return None
+        slugs = {row[0] for row in conn.execute(
+            "SELECT slug FROM selection_segments WHERE selection_id = ?", (selection_id,))}
+        conn.executemany("DELETE FROM selection_items WHERE selection_id = ? AND vacancy_id = ?",
+                         ((selection_id, vid) for vid in ids))
+        items = [item for v in listed for item in _listed_items(v, configured, claimed, class_position)
+                 if item[0] in slugs]
+        conn.executemany(INSERT_ITEMS, ((selection_id, *item) for item in items))
+        conn.executemany(UPDATE_VIEWS, (_view_row(v) for v in listed))
     return selection_id
 
 

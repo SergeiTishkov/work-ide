@@ -54,16 +54,16 @@ test('the rest of the base shows the pipeline stages, with no agent steps', () =
 
 test('the stages still to come are listed from the outline, and a stage passed over drops out', () => {
   const steps = new StepTracker({ agent: false, outline: OUTLINES.linkedin });
-  assert.deepEqual(steps.steps().map((s) => [s.key, s.state]), [
-    ['fetch', 'pending'], ['wait_base', 'pending'], ['load', 'pending'], ['merge_linkedin', 'pending'],
-    ['save', 'pending'], ['selection', 'pending']]);
-  steps.feed('  | [04:14:11] >> fetch LinkedIn (posted in the last 1 day)');
-  steps.feed('  | [04:20:11] ok fetch LinkedIn (posted in the last 1 day) - 6:00 (300 records)');
-  // the base was free: no wait
+  assert.deepEqual(steps.steps().slice(0, 4).map((s) => [s.key, s.state]), [
+    ['fetch', 'pending'], ['wait_base', 'pending'], ['merge_linkedin', 'pending'], ['load', 'pending']]);
+  steps.feed('  | [04:14:11] >> fetch LinkedIn (2 pairs, each for the days since its own collection: 1-1)');
+  // each pair is merged inside the fetch, on progress lines (task 0153)
+  steps.feed('  | [04:17:11]    merged Python @ Germany: 12 new, 3 updated, 5 pages read, 1 covered');
+  steps.feed('  | [04:20:11] ok fetch LinkedIn (2 pairs, each for the days since its own collection: 1-1) - 6:00');
+  // the base was free and nothing was left pending: no wait, no merge stage
   steps.feed('  | [04:20:12] >> load the knowledge base');
-  assert.deepEqual(steps.steps().map((s) => [s.key, s.state]), [
-    ['fetch', 'done'], ['load', 'running'], ['merge_linkedin', 'pending'], ['save', 'pending'],
-    ['selection', 'pending']]);
+  assert.deepEqual(steps.steps().slice(0, 3).map((s) => [s.key, s.state]), [
+    ['fetch', 'done'], ['load', 'running'], ['rescore_top', 'pending']]);
   steps.finish('failed');
   assert.deepEqual(steps.steps().map((s) => [s.key, s.state]), [['fetch', 'done'], ['load', 'failed']]);
 });

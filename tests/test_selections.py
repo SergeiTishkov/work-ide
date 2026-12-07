@@ -122,6 +122,20 @@ def test_only_the_listed_classes_are_recorded(isolated_data_dir):
     assert _ids(_listing(sel, filter_name="all")) == ["ok"]
 
 
+def test_a_part_of_the_base_is_listed_in_the_latest_selection(isolated_data_dir):
+    """Task 0153: a LinkedIn pair's vacancies show as soon as it is merged;
+    the other rows stay as they are."""
+    assert selections.list_in_latest({"x": _vacancy("x")}) is None, "no selection yet"
+    sel = _store({"a": _vacancy("a"), "b": _vacancy("b", score=70)})
+    part = {"b": _vacancy("b", classification="rejected"), "c": _vacancy("c", "United Kingdom", score=80)}
+    kb.save_vacancies(part)
+    assert selections.list_in_latest(part) == sel
+    assert _ids(_listing(sel, filter_name="all")) == ["c", "a"]
+    assert _ids(_listing(sel, segment="uk", filter_name="all")) == ["c"]
+    assert selections.list_in_latest(part) == sel
+    assert _ids(_listing(sel, filter_name="all")) == ["c", "a"], "listed once however often it is merged"
+
+
 def test_a_new_selection_leaves_the_old_one_untouched(isolated_data_dir):
     first = _store({"a": _vacancy("a", score=50)})
     second = _store({"a": _vacancy("a", score=80), "b": _vacancy("b")}, run=2)

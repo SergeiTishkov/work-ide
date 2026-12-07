@@ -36,9 +36,10 @@ def now_iso() -> str:
 # the front door to the data, and checking here is cheaper than one day writing
 # one person's verdicts into another person's rows.
 
-def load_vacancies() -> dict:
+def load_vacancies(ids=None) -> dict:
+    """The whole base, or only the vacancies named in `ids` (db.load_vacancies)."""
     common.require_identity()
-    return db.load_vacancies()
+    return db.load_vacancies(ids)
 
 
 def save_vacancies(vacancies: dict) -> None:

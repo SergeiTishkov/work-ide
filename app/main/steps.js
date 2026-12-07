@@ -62,15 +62,17 @@ const STAGE_KEYS = [
 ];
 
 // The stages each kind of task goes through, in order, as tools/pipeline.py
-// runs them: run_top for a collection, run_rest, fetch_linkedin_apart and
-// merge_linkedin. A key may come more than once.
+// runs them: run_top for a collection, run_rest, walk_linkedin and
+// finish_linkedin (each LinkedIn pair is merged inside the fetch, task 0153).
+// A key may come more than once.
 const OUTLINES = {
   collect: ['load', 'template', 'contracts', 'fetch', 'rescore_top', 'remote_check', 'rescore_top',
     'ai_brief', 'ai_check', 'rescore_top', 'duplicates', 'links', 'companies', 'channels', 'wikidata',
     'rescore_top', 'save', 'selection'],
   rest: ['load', 'rescore', 'duplicates', 'links', 'companies', 'descriptions', 'rescore', 'ai_brief',
     'ai_check', 'rescore_top', 'channels', 'wikidata', 'rescore', 'save', 'selection'],
-  linkedin: ['fetch', 'wait_base', 'load', 'merge_linkedin', 'save', 'selection'],
+  linkedin: ['fetch', 'wait_base', 'merge_linkedin', 'load', 'rescore_top', 'ai_brief', 'ai_check',
+    'rescore_top', 'duplicates', 'links', 'companies', 'channels', 'wikidata', 'rescore_top', 'save', 'selection'],
   links: ['load', 'links', 'save', 'selection'],
   ai: ['load', 'ai_brief', 'ai_check', 'rescore_top', 'save', 'selection'],
   rescore: ['load', 'rescore', 'duplicates', 'save', 'selection'],   // task 0141

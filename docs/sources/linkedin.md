@@ -137,6 +137,19 @@ does not ask LinkedIn.
 
 ## History
 
+**2026-12-07: pair by pair.** A run of 189 pairs took 8-20 hours, and
+nothing it found reached the app before its end. The owner asked for each
+pair to go into work as soon as it is read. Since then:
+
+- `fetch_linkedin.walk_pairs` hands each (keyword, country) pair over
+  before reading the next, each pair for the days since its own last read
+  (`state.linkedin_pairs`), the least recently read first;
+- the run merges each pair into the base when the base is free, and moves
+  that pair's coverage (docs/ARCHITECTURE.md, "LinkedIn pair by pair");
+- the walk's checkpoint (`runs/linkedin_walk.json`, 2026-12-04) is gone: a
+  run cut short leaves its pairs merged and covered, and the next run reads
+  the others first.
+
 **2026-10-20: a run of its own, and a pacer.** The 7-day run of 2026-10-20 met
 a 429 on about one page in five (340 in its first 111 pairs; on 2026-10-17 one
 in sixteen) and spent close to three hours in the 30-second waits, while the

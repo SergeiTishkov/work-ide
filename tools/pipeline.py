@@ -195,12 +195,63 @@ def linkedin_window(state: dict, vacancies: dict, now: Optional[datetime] = None
 def linkedin_window_of(state: dict, base_holds_linkedin: bool, now: Optional[datetime] = None) -> int:
     """linkedin_window, told whether the base holds a LinkedIn vacancy rather
     than handed the base (the LinkedIn run reads it before it may load it)."""
+    return _window_since(linkedin_covered_to(state), base_holds_linkedin, now)
+
+
+def _window_since(covered_to, base_holds_linkedin: bool, now: Optional[datetime] = None) -> int:
+    """The days from the local date of `covered_to` to today, both included,
+    at most LINKEDIN_FULL_DAYS; LINKEDIN_FULL_DAYS when there is none or the
+    base holds no LinkedIn vacancy."""
     now = now or datetime.now(timezone.utc)
-    covered = _parse_stamp(linkedin_covered_to(state))
+    covered = _parse_stamp(covered_to)
     if covered is None or not base_holds_linkedin:
         return LINKEDIN_FULL_DAYS
     days = (now.astimezone().date() - covered.astimezone().date()).days + 1
     return max(1, min(LINKEDIN_FULL_DAYS, days))
+
+
+# Each LinkedIn pair's own coverage (the owner, 2026-12-07, task 0153):
+# state["linkedin_pairs"]["<keyword> @ <country>"] = {"covered_to": ...},
+# moved when the pair is merged, to the moment its read started.
+LINKEDIN_PAIRS = "linkedin_pairs"
+
+
+def pair_key(keyword: str, location: str) -> str:
+    """A pair's name: the words its found_by names its query with."""
+    return f"{keyword} @ {location}"
+
+
+def pair_covered_to(state: dict, keyword: str, location: str):
+    """Until when the pair's postings were read. A pair without a coverage
+    of its own (read last by a run before task 0153, or never) has the
+    single coverage of the whole LinkedIn run, when there is one: a pair
+    added since is asked for the full window once that is a week old."""
+    own = ((state.get(LINKEDIN_PAIRS) or {}).get(pair_key(keyword, location)) or {}).get("covered_to")
+    return own or linkedin_covered_to(state)
+
+
+def pair_window(state: dict, keyword: str, location: str, base_holds_linkedin: bool,
+                now: Optional[datetime] = None) -> int:
+    """The days a pair is asked for: since its own coverage, both included,
+    at most LINKEDIN_FULL_DAYS (linkedin_window, per pair)."""
+    return _window_since(pair_covered_to(state, keyword, location), base_holds_linkedin, now)
+
+
+def note_pair_covered(state: dict, keyword: str, location: str, started_at: str) -> None:
+    """The pair was read from `started_at` on and merged: covered to then."""
+    state.setdefault(LINKEDIN_PAIRS, {})[pair_key(keyword, location)] = {"covered_to": started_at}
+
+
+def linkedin_pairs_in_order(state: dict, keywords: List[str], locations: List[str],
+                            base_holds_linkedin: bool, now: Optional[datetime] = None) -> List[tuple]:
+    """(keyword, country, days) for every pair, the least recently covered
+    first (never covered before all), the configured order among equals: a
+    run cut short is gone on from by the next, with no checkpoint."""
+    oldest = datetime.min.replace(tzinfo=timezone.utc)
+    pairs = [(keyword, location) for keyword in keywords for location in locations]
+    pairs.sort(key=lambda pair: _parse_stamp(pair_covered_to(state, *pair)) or oldest)
+    return [(keyword, location, pair_window(state, keyword, location, base_holds_linkedin, now))
+            for keyword, location in pairs]
 
 
 def note_linkedin_window(state: dict, started: datetime, covered_before) -> None:
@@ -564,7 +615,7 @@ def unscreened_count(vacancies: dict) -> int:
                and (v.get("computed") or {}).get("classification") == ai_screen.UNSCREENED)
 
 
-def queue_ai_read(vacancies: dict, state: dict) -> Optional[int]:
+def queue_ai_read(vacancies: dict, state: dict, part: bool = False) -> Optional[int]:
     """When the run leaves vacancies waiting for the AI read — the model
     failed, the brief could not be written, the run's read limit was reached
     — the AI check is queued as a task of its own (`pipeline.py --ai`), so
@@ -572,26 +623,36 @@ def queue_ai_read(vacancies: dict, state: dict) -> Optional[int]:
     (task 0078: on 2026-10-22 unread vacancies sat in the top with nothing
     to say so). With the AI unavailable (AI_LIMIT) too: the queue holds the
     read until the AI answers again (task 0148). Not for the AI read itself:
-    the queue puts that one back. Returns the queued task's id."""
+    the queue puts that one back. Returns the queued task's id.
+
+    `part`: `vacancies` is a part of the base (one LinkedIn pair, task
+    0153): the state's count of the waiting is left to the runs that see
+    the whole base, and it is said on a progress line, not as a stage's
+    "!!" the app takes for a failure."""
     waiting = unscreened_count(vacancies)
-    state.setdefault("last_ai_screen", {})["waiting"] = waiting
+    if not part:
+        state.setdefault("last_ai_screen", {})["waiting"] = waiting
     if not waiting:
         return None
+    say = (lambda text: progress.log("   " + text)) if part else (lambda text: progress.log("!! " + text))
     if AI_LIMIT is not None:
         ai_limit.record(AI_LIMIT)   # the read waits for the AI, whoever runs it next
         if AI_READ_RUN:
             progress.log(f"-- {waiting} vacancies wait for the AI read, when the AI answers again")
             return None
+        if part:
+            say(f"{waiting} vacancies wait for the AI read, when the AI answers again")
+            return None
     try:
         with taskq.session() as conn:
             added = taskq.add(conn, "ai", common.ACTIVE_IDENTITY, origin="auto")
     except (sqlite3.Error, OSError) as exc:
-        progress.log(f"!! {waiting} vacancies wait for the AI read; the AI check could not be "
-                     f"queued: {type(exc).__name__}: {exc}")
+        say(f"{waiting} vacancies wait for the AI read; the AI check could not be "
+            f"queued: {type(exc).__name__}: {exc}")
         return None
     task_id = added["task"]["id"]
-    progress.log(f"!! {waiting} vacancies wait for the AI read; the AI check is "
-                 + (f"queued as task #{task_id}" if added["added"] else f"already queued (task #{task_id})"))
+    say(f"{waiting} vacancies wait for the AI read; the AI check is "
+        + (f"queued as task #{task_id}" if added["added"] else f"already queued (task #{task_id})"))
     return task_id
 
 
@@ -901,18 +962,11 @@ def check_template() -> str:
         return st.note
 
 
-def process_top(vacancies: dict, prev_companies: dict, state: dict, criteria: dict,
-                profile: dict, touched) -> dict:
-    """The top run's steps after its fetch, on the top classes and what the
-    fetch brought (`touched`); the LinkedIn run's merge does the same. Returns
-    the rebuilt companies."""
-    # The remote check by script: the page of every top vacancy with no text,
-    # and of what this run brought into remote_unconfirmed — for a LinkedIn
-    # card the page is what says "remote". Older remote_unconfirmed is not
-    # read again (the owner, 2026-10-17).
-    top = top_subset(vacancies, touched)
-    with progress.stage(f"rescore the top ({progress.number(len(top))} vacancies)"):
-        rescore_all(top, criteria, profile, prev_companies)
+def _read_top_descriptions(top: dict, state: dict, criteria: dict, profile: dict,
+                           companies: dict) -> None:
+    """The remote check by script: the page of every top vacancy with no
+    text, and of what this run brought into remote_unconfirmed; then the top
+    rescored with what the pages said."""
     try:
         with progress.stage("remote check by the descriptions") as st:
             state["last_description_enrich"] = enrich_descriptions.enrich(
@@ -922,7 +976,24 @@ def process_top(vacancies: dict, prev_companies: dict, state: dict, criteria: di
     except Exception as exc:  # noqa: BLE001 — a description must not kill the cycle
         state["last_description_enrich"] = {"error": f"{type(exc).__name__}: {exc}"}
     with progress.stage(f"rescore the top, with the descriptions ({progress.number(len(top))} vacancies)"):
+        rescore_all(top, criteria, profile, companies)
+
+
+def process_top(vacancies: dict, prev_companies: dict, state: dict, criteria: dict,
+                profile: dict, touched, read_descriptions: bool = True) -> dict:
+    """The top run's steps after its fetch, on the top classes and what the
+    fetch brought (`touched`); the end of the LinkedIn run does the same,
+    without reading pages (`read_descriptions`): its pairs read theirs as
+    they were merged. Returns the rebuilt companies."""
+    # The remote check by script: the page of every top vacancy with no text,
+    # and of what this run brought into remote_unconfirmed — for a LinkedIn
+    # card the page is what says "remote". Older remote_unconfirmed is not
+    # read again (the owner, 2026-10-17).
+    top = top_subset(vacancies, touched)
+    with progress.stage(f"rescore the top ({progress.number(len(top))} vacancies)"):
         rescore_all(top, criteria, profile, prev_companies)
+    if read_descriptions:
+        _read_top_descriptions(top, state, criteria, profile, prev_companies)
 
     if ai_check_stage(vacancies, state, limit=TOP_AI_LIMIT):
         top = screened_subset(vacancies)
@@ -960,139 +1031,332 @@ def process_top(vacancies: dict, prev_companies: dict, state: dict, criteria: di
     return companies
 
 
+def linkedin_pending_path() -> Path:
+    """The LinkedIn pairs read and not merged yet (task 0153): the base was
+    busy when they were read, or the run stopped before it got it. Merged
+    first by the next LinkedIn run, or alone by `--linkedin --staged`."""
+    return common.DATA_DIR / "runs" / "linkedin_pending.json"
+
+
 def linkedin_staged_path() -> Path:
-    """What the LinkedIn run fetched, kept until it is merged."""
+    """What a LinkedIn run before task 0153 fetched and kept until its merge
+    at the end of the walk (task 0135); merged as pending pairs."""
     return common.DATA_DIR / "runs" / "linkedin_fetched.json"
 
 
 def linkedin_walk_path() -> Path:
-    """The LinkedIn walk's checkpoint while it fetches (task 0149): a run
-    interrupted goes on from the pair it stopped at."""
+    """The walk a LinkedIn run before task 0153 kept while it fetched (task
+    0149); merged as pending pairs."""
     return common.DATA_DIR / "runs" / "linkedin_walk.json"
 
 
-def fetch_linkedin_apart() -> Optional[dict]:
-    """The LinkedIn run's first half: its window fetched without holding the
-    base, so the other runs go on meanwhile, and kept in
-    linkedin_staged_path(). Writes nothing else: the window is read from the
-    state, and the base is only asked whether it holds a LinkedIn vacancy.
-    One LinkedIn fetch at a time on the machine (runstate.LinkedInFetch).
-    The walk is kept in linkedin_walk_path() as it goes: a run started again
-    after an interruption goes on from there (task 0149), with the start and
-    the coverage of the run it continues, so the days of the pairs read
-    before are not taken for covered up to now. A kept walk older than
-    LINKEDIN_FULL_DAYS starts anew. None when this identity does not fetch
-    LinkedIn."""
-    criteria = score.load_criteria()
-    linkedin = [s for s in fetched_sources(load_sources_config(), criteria)
-                if s.get("name") == "linkedin"]
-    if not linkedin:
-        return None
+def load_pending() -> List[dict]:
+    """The pending pairs: [{pairs: [[keyword, country]], covered_to, days,
+    errors, records}], in the order read."""
+    kept = common.load_json(linkedin_pending_path(), default=None) or {}
+    return list(kept.get("entries") or [])
+
+
+def save_pending(entries: List[dict]) -> None:
+    path = linkedin_pending_path()
+    if entries:
+        common.save_json_atomic(path, {"entries": entries})
+    else:
+        path.unlink(missing_ok=True)
+
+
+def drop_merged(count: int) -> None:
+    """The first `count` pending entries merged. Entries are only appended
+    (by the walk) and only dropped from the front under the base's lock, so
+    what a walk appended during the merge stays."""
+    save_pending(load_pending()[count:])
+
+
+def adopt_older_linkedin_files(now: Optional[datetime] = None) -> int:
+    """What a LinkedIn run before task 0153 kept and never merged — its walk
+    cut short (linkedin_walk_path) or its fetch kept unmerged
+    (linkedin_staged_path) — added to the pending pairs, so its vacancies
+    are merged rather than read again. The pairs of a cut walk are covered
+    to the start of that walk when it is no older than LINKEDIN_FULL_DAYS
+    and met no error; a kept fetch names no pairs and moves no coverage.
+    Called holding LinkedIn (runstate.LinkedInFetch), so no older run is
+    still writing them. Returns the records adopted."""
+    now = now or datetime.now(timezone.utc)
+    entries, adopted = load_pending(), 0
+    walk = fetch_linkedin.read_checkpoint(linkedin_walk_path())
+    if walk is not None:
+        kept = walk.get("walk") or {}
+        started = (walk.get("run") or {}).get("started_at")
+        when = _parse_stamp(started)
+        fresh = (when is not None and now - when <= timedelta(days=LINKEDIN_FULL_DAYS)
+                 and not kept.get("errors"))
+        records = [rec for rec in kept.get("records") or [] if isinstance(rec, dict)]
+        entries.append({"pairs": [list(pair) for pair in walk.get("pairs_done") or []] if fresh else [],
+                        "covered_to": started if fresh else None, "days": None, "errors": [],
+                        "records": records})
+        adopted += len(records)
+        progress.log(f"   the walk an older run kept ({walk.get('saved_at')}): "
+                     f"{len(walk.get('pairs_done') or [])} pairs, {len(records)} vacancies, to be merged")
+    staged = linkedin_staged_path()
+    if staged.exists():
+        kept = common.load_json(staged, default={}) or {}
+        records = [rec for rec in kept.get("records") or [] if isinstance(rec, dict)]
+        entries.append({"pairs": [], "covered_to": None, "days": kept.get("days"), "errors": [],
+                        "records": records})
+        adopted += len(records)
+        progress.log(f"   the fetch an older run kept ({kept.get('started_at')}): "
+                     f"{len(records)} vacancies, to be merged")
+    if walk is not None or staged.exists():
+        save_pending(entries)
+        linkedin_walk_path().unlink(missing_ok=True)
+        staged.unlink(missing_ok=True)
+    return adopted
+
+
+class PairBudget:
+    """The LinkedIn run's pages to read (TOP_DESCRIPTION_LIMIT of the top,
+    TOP_WANTED_LIMIT of the unread stack), shared out over its pairs as they
+    are merged: a pair is given its part of what is left, and what it does
+    not use goes to the pairs after it."""
+
+    def __init__(self, pairs: int, head: int = TOP_DESCRIPTION_LIMIT,
+                 wanted: int = TOP_WANTED_LIMIT) -> None:
+        self.pairs, self.head, self.wanted = max(int(pairs), 0), head, wanted
+
+    def share(self, pairs: int) -> tuple:
+        left = max(self.pairs, pairs, 1)
+        return (-(-self.head * pairs // left), -(-self.wanted * pairs // left))
+
+    def spend(self, pairs: int, stats: dict) -> None:
+        wanted = int(stats.get("unread_stack") or 0)
+        head = max(int(stats.get("considered") or 0) - wanted, 0)
+        self.pairs = max(self.pairs - pairs, 0)
+        self.head, self.wanted = max(self.head - head, 0), max(self.wanted - wanted, 0)
+
+
+def merge_linkedin_pairs(entries: List[dict], budget: PairBudget, totals: dict) -> dict:
+    """Merges pairs read by the walk (the owner's order, 2026-12-07, task
+    0153: read, save, cover, process), holding the base. Only their
+    vacancies are loaded and saved: scored, their pages read (the budget's
+    share), listed in the latest selection, the AI read queued for them; each
+    pair that met no error is covered to its read's start. The steps over the
+    whole base (near-duplicates, links, companies) wait for the end of the
+    walk (finish_linkedin). `totals` is added to. Returns the merge's counts."""
+    criteria, profile = score.load_criteria(), score.load_profile()
+    linkedin = [s for s in fetched_sources(load_sources_config(), criteria) if s.get("name") == "linkedin"]
+    records = [rec for entry in entries for rec in entry.get("records") or []]
+    errors = [err for entry in entries for err in entry.get("errors") or []]
+    state = common.load_json(common.STATE_PATH, default={"run_count": 0, "sources": {}})
+    state.setdefault("sources", {})
+    normalized, _ = normalize.normalize_batch([dict(rec) for rec in records])
+    vacancies = kb.load_vacancies({rec["id"] for rec in normalized})
+    companies = kb.load_companies()
+
+    counts = fetch_sources(linkedin or [{"name": "linkedin"}], vacancies, state, criteria, profile,
+                           prefetched={"linkedin": (records, "; ".join(errors) or None)})
+    rescore_all(vacancies, criteria, profile, companies)
+    head, wanted = budget.share(len(entries))
+    need_types = bool(criteria.get("engagement_fit"))
+    # The pages are chosen here: to enrich_descriptions a limit of 0 is no
+    # limit, and a spent budget must read none.
+    chosen = enrich_descriptions.worklist(vacancies, limit=head, need_employment_types=need_types) if head else []
+    chosen += [vid for vid in (enrich_descriptions.wanted_worklist(vacancies, wanted) if wanted else [])
+               if vid not in chosen]
+    try:
+        read = (enrich_descriptions.enrich({vid: vacancies[vid] for vid in chosen}, limit=0, wanted_limit=0,
+                                           need_employment_types=need_types)
+                if chosen else {"considered": 0, "unread_stack": 0})
+    except Exception as exc:  # noqa: BLE001 — a description must not stop the walk
+        read = {"error": f"{type(exc).__name__}: {exc}"}
+    budget.spend(len(entries), read)
+    if read.get("considered"):
+        rescore_all(vacancies, criteria, profile, companies)
+    kb.save_vacancies(vacancies)
+    selections.list_in_latest(vacancies)
+    queue_ai_read(vacancies, state, part=True)
+    covered = 0
+    for entry in entries:
+        if entry.get("covered_to") and not entry.get("errors"):
+            for keyword, location in entry.get("pairs") or []:
+                note_pair_covered(state, keyword, location, entry["covered_to"])
+                covered += 1
+    state["last_linkedin_merge_at"] = kb.now_iso()
+    common.save_json_atomic(common.STATE_PATH, state)
+
+    totals["pairs"] = totals.get("pairs", 0) + sum(len(e.get("pairs") or []) for e in entries)
+    totals["covered"] = totals.get("covered", 0) + covered
+    totals["new"] = totals.get("new", 0) + counts["new"]
+    totals["updated"] = totals.get("updated", 0) + counts["updated"]
+    totals.setdefault("touched", set()).update(counts["touched"])
+    totals["pages_read"] = totals.get("pages_read", 0) + int(read.get("considered") or 0)
+    return {**counts, "read": read, "covered": covered}
+
+
+def merge_pending(budget: PairBudget, totals: dict, log_path: Optional[Path] = None,
+                  wait: bool = False) -> bool:
+    """The pending pairs merged when the base is free; with wait=False a busy
+    base leaves them pending and the walk goes on. True when nothing is
+    left pending. A failed merge keeps them pending and raises."""
+    entries = load_pending()
+    if not entries:
+        return True
+    names = [pair_key(*pair) for entry in entries for pair in entry.get("pairs") or []]
+    with contextlib.ExitStack() as held:
+        run = runstate.PipelineRun(log_path=log_path, wait=wait)
+        try:
+            if wait:
+                with progress.stage("wait for the base"):
+                    held.enter_context(run)
+            else:
+                held.enter_context(run)
+        except runstate.AlreadyRunningError:
+            progress.log(f"   the base is busy: {len(entries)} read pair(s) wait for it")
+            return False
+        counts = merge_linkedin_pairs(entries, budget, totals)
+        drop_merged(len(entries))
+    progress.log(f"   merged {', '.join(names) if names else 'what an older run kept'}: "
+                 f"{counts['new']} new, {counts['updated']} updated, "
+                 f"{int(counts['read'].get('considered') or 0)} pages read, {counts['covered']} covered")
+    return True
+
+
+def walk_linkedin(log_path: Optional[Path] = None) -> Optional[dict]:
+    """The LinkedIn run's walk, pair by pair (task 0153), without holding the
+    base: each pair is read for the days since its own coverage, kept in the
+    pending file, and merged at once when the base is free
+    (merge_linkedin_pairs). The least recently covered pairs go first, so
+    a run cut short is gone on from by the next. One LinkedIn walk at a time
+    on the machine (runstate.LinkedInFetch). None when this identity does
+    not fetch LinkedIn; else what finish_linkedin needs."""
     import db
 
+    criteria = score.load_criteria()
+    linkedin = [s for s in fetched_sources(load_sources_config(), criteria) if s.get("name") == "linkedin"]
+    if not linkedin:
+        return None
+    params = fetch_params(linkedin[0])
+    keywords, locations = fetch_linkedin.plan_pairs(params.get("keywords"), params.get("locations"),
+                                                    params.get("skip_locations"))
     state = common.load_json(common.STATE_PATH, default={})
-    days = linkedin_window_of(state, db.any_from_source("linkedin"))
-    path = linkedin_staged_path()
-    if path.exists():
-        progress.log("   an earlier LinkedIn fetch was never merged; its days are asked again")
-    walk_path = linkedin_walk_path()
+    pairs = linkedin_pairs_in_order(state, keywords, locations, db.any_from_source("linkedin"))
+    budget, totals = PairBudget(len(pairs)), {}
     with runstate.LinkedInFetch():
-        now = datetime.now(timezone.utc)
-        kept = fetch_linkedin.read_checkpoint(walk_path)
-        run = (kept or {}).get("run") or {}
-        started_at = _parse_stamp(run.get("started_at"))
-        if started_at is not None and now - started_at <= timedelta(days=LINKEDIN_FULL_DAYS):
-            covered_before = run.get("covered_before")
-        else:
-            if kept is not None:
-                progress.log(f"   the LinkedIn walk kept at {kept.get('saved_at')} is older than "
-                             f"{LINKEDIN_FULL_DAYS} days; the walk starts anew")
-                walk_path.unlink(missing_ok=True)
-            started_at, covered_before = now, linkedin_covered_to(state)
-        params = {**fetch_params(linkedin[0]), **linkedin_params(days), "checkpoint_to": walk_path,
-                  "checkpoint_run": {"started_at": started_at.isoformat(), "covered_before": covered_before}}
-        with progress.stage(f"fetch LinkedIn ({linkedin_window_text(days)})") as st:
-            records, note = fetch_source_safely("linkedin", FETCHERS["linkedin"], params)
-            st.note = f"{progress.number(len(records))} records"
-    staged = {"started_at": started_at.isoformat(), "days": days, "covered_before": covered_before,
-              "note": note, "records": records}
-    common.save_json_atomic(path, staged)
-    if not str(note or "").startswith("CRASHED"):
-        # The fetch ended; a crashed one keeps its walk for the next run.
-        walk_path.unlink(missing_ok=True)
-    return staged
+        adopt_older_linkedin_files()
+        days = sorted({d for _k, _l, d in pairs})
+        with progress.stage(f"fetch LinkedIn ({len(pairs)} pairs, each for the days since its own "
+                            f"collection: {days[0] if days else 0}-{days[-1] if days else 0})") as st:
+            failed = []
+
+            def merge_now() -> None:
+                # A failed merge leaves the pairs pending and the walk going:
+                # the merge at the end tries again and says why it fails.
+                if failed:
+                    return
+                try:
+                    merge_pending(budget, totals, log_path)
+                except Exception as exc:  # noqa: BLE001
+                    failed.append(exc)
+                    progress.log(f"   the merge of the read pairs failed ({type(exc).__name__}: "
+                                 f"{exc}); they wait for the end of the walk")
+
+            merge_now()
+
+            def on_pair(keyword, location, records, info):
+                entries = load_pending()
+                entries.append({"pairs": [[keyword, location]], "covered_to": info["started_at"],
+                                "days": info["days"], "errors": info["errors"], "records": records})
+                save_pending(entries)
+                merge_now()
+
+            note = fetch_linkedin.walk_pairs(
+                pairs, on_pair, max_pages=params.get("max_pages", fetch_linkedin.MAX_PAGES),
+                split_at_ceiling=params.get("split_at_ceiling", True),
+                query_stats_to=fetch_linkedin.query_stats_path())
+            st.note = (f"{progress.number(totals.get('new', 0))} new, "
+                       f"{totals.get('covered', 0)} of {len(pairs)} pairs covered")
+    return {"pairs": len(pairs), "days": days, "note": note, "budget": budget, "totals": totals}
 
 
-def kept_linkedin_fetch() -> dict:
-    """The fetch an earlier LinkedIn run kept and did not merge
-    (linkedin_staged_path), for `--linkedin --staged`: merged without
-    fetching again (task 0135)."""
-    path = linkedin_staged_path()
-    if not path.exists():
-        raise SystemExit(f"no kept LinkedIn fetch: {path} does not exist")
-    staged = common.load_json(path, default={})
-    progress.log(f"   the kept LinkedIn fetch of {staged.get('started_at')}: "
-                 f"{progress.number(len(staged.get('records') or []))} records, not fetched again")
-    return staged
+def finish_linkedin(walked: dict) -> dict:
+    """The end of the LinkedIn run, holding the base (the caller holds it):
+    the pairs still pending merged, then the steps over the whole base the
+    merge at the end of the walk did before task 0153 — the top rescored,
+    the AI check, near-duplicates, links, companies, application channels,
+    company facts — without reading pages again, and a "rebuild" selection
+    (the baseline of what is fresh stays the top run's)."""
+    budget = walked.get("budget") or PairBudget(len(load_pending()))
+    totals = walked.setdefault("totals", {})
+    entries = load_pending()
+    if entries:
+        with progress.stage(f"merge LinkedIn's vacancies ({len(entries)} pending)"):
+            counts = merge_linkedin_pairs(entries, budget, totals)
+            drop_merged(len(entries))
+            progress.log(f"   {counts['new']} new, {counts['updated']} updated")
+    criteria, profile = score.load_criteria(), score.load_profile()
+    vacancies, prev_companies, state = _load()
+    companies = process_top(vacancies, prev_companies, state, criteria, profile,
+                            totals.get("touched") or set(), read_descriptions=False)
+    state["last_linkedin_run_at"] = kb.now_iso()
+    state["last_linkedin_stats"] = {"new_vacancies": totals.get("new", 0),
+                                    "updated_vacancies": totals.get("updated", 0),
+                                    "pairs": walked.get("pairs"), "pairs_covered": totals.get("covered", 0),
+                                    "linkedin_days": walked.get("days"), "note": walked.get("note")}
+    selection_id = _save_and_select(vacancies, companies, state, "rebuild")
+    return {"new_vacancies": totals.get("new", 0), "updated_vacancies": totals.get("updated", 0),
+            "total_in_kb": len(vacancies), "selection_id": selection_id,
+            "collected": linkedin_collected_text(walked)}
 
 
-def report_unmerged(staged: dict, exc: BaseException) -> None:
-    """A LinkedIn fetch kept but not merged: an entry in the emergency file
-    (task 0135), since the next LinkedIn run fetches its days again instead.
-    On 2026-11-20 a fetch of 22 hours ended so: the base's schema had been
-    upgraded during the fetch."""
+def staged_linkedin() -> Optional[dict]:
+    """`--linkedin --staged`: the pending pairs (and what an older run kept)
+    merged without walking. None when nothing waits. A walk going on merges
+    them itself, so the LinkedIn lock is asked without waiting."""
+    try:
+        with runstate.LinkedInFetch(wait=False):
+            adopt_older_linkedin_files()
+    except runstate.AlreadyRunningError as exc:
+        raise runstate.AlreadyRunningError(
+            f"a LinkedIn walk is going; it merges the pending pairs itself ({exc})") from exc
+    entries = load_pending()
+    if not entries:
+        return None
+    return {"pairs": None, "budget": PairBudget(sum(max(len(e.get("pairs") or []), 1) for e in entries)),
+            "totals": {}}
+
+
+def linkedin_collected_text(walked: dict) -> str:
+    """The LinkedIn run's words for the summary: how many pairs were read and
+    covered, for how many days each."""
+    totals = walked.get("totals") or {}
+    days = walked.get("days") or []
+    if walked.get("pairs") is None:
+        return "LinkedIn: no walk, the pairs an earlier run read and did not merge were merged"
+    span = (f"{days[0]}" if len(days) == 1 else f"{days[0]}-{days[-1]}") if days else "0"
+    text = (f"LinkedIn: {walked['pairs']} pairs, each for the days since its own collection "
+            f"({span} days); {totals.get('covered', 0)} covered")
+    if totals.get("covered", 0) < walked["pairs"]:
+        text += "; the others are asked for their days again by the next run"
+    return text + "; the other sources serve their whole current feed"
+
+
+def report_unmerged(exc: BaseException) -> None:
+    """LinkedIn pairs read and kept but not merged: an entry in the emergency
+    file (task 0135). The next LinkedIn run merges them first; `--staged`
+    merges them alone."""
     import emergency
 
-    count = len(staged.get("records") or [])
+    entries = load_pending()
+    count = sum(len(entry.get("records") or []) for entry in entries)
+    if not count:
+        return
     emergency.report(
-        f"LinkedIn fetch kept, not merged ({common.ACTIVE_IDENTITY})",
-        f"The LinkedIn run fetched {count} records (started {staged.get('started_at')}, "
-        f"{staged.get('days')} days) and failed before merging them: {type(exc).__name__}: {exc}\n\n"
-        f"Kept in {linkedin_staged_path()}. Merge without fetching again, after the cause is fixed:\n"
+        f"LinkedIn pairs kept, not merged ({common.ACTIVE_IDENTITY})",
+        f"The LinkedIn run read {len(entries)} pair(s) with {count} records and failed merging them: "
+        f"{type(exc).__name__}: {exc}\n\n"
+        f"Kept in {linkedin_pending_path()}. Merge without reading again, after the cause is fixed:\n"
         f"`python tools/taskq.py add linkedin --identity {common.ACTIVE_IDENTITY} --args '{{\"staged\": true}}'` "
         f"(or `python tools/pipeline.py --identity {common.ACTIVE_IDENTITY} --linkedin --staged`). "
-        f"A new LinkedIn run before that fetches the days again and replaces the file.")
-
-
-def merge_linkedin(staged: dict) -> dict:
-    """The LinkedIn run's second half, holding the base: what was fetched is
-    merged, the window noted, and the top run's steps done on the top classes
-    and what LinkedIn brought (process_top). A "rebuild" selection: the
-    baseline of what is fresh stays the top run's, so its vacancies stay
-    fresh, and so do LinkedIn's new ones."""
-    sources_cfg = load_sources_config()
-    criteria = score.load_criteria()
-    profile = score.load_profile()
-    linkedin = [s for s in fetched_sources(sources_cfg, criteria) if s.get("name") == "linkedin"]
-    records, note = staged.get("records") or [], staged.get("note")
-    started_at = _parse_stamp(staged.get("started_at")) or datetime.now(timezone.utc)
-    days = staged.get("days")
-    if not records:
-        # Nothing to merge: the failure is recorded, the base is not loaded.
-        state = common.load_json(common.STATE_PATH, default={"run_count": 0, "sources": {}})
-        state.setdefault("sources", {})
-        fetch_sources(linkedin, {}, state, criteria, profile, prefetched={"linkedin": (records, note)})
-        note_linkedin_window(state, started_at, staged.get("covered_before"))
-        common.save_json_atomic(common.STATE_PATH, state)
-        linkedin_staged_path().unlink(missing_ok=True)
-        return {"new_vacancies": 0, "collected": collected_text(state, days)}
-
-    vacancies, prev_companies, state = _load()
-    with progress.stage("merge LinkedIn's vacancies") as st:
-        counts = fetch_sources(linkedin, vacancies, state, criteria, profile,
-                               prefetched={"linkedin": (records, note)})
-        st.note = (f"{progress.number(counts['fetched'])} records, "
-                   f"{progress.number(counts['new'])} new")
-    note_linkedin_window(state, started_at, staged.get("covered_before"))
-    companies = process_top(vacancies, prev_companies, state, criteria, profile, counts["touched"])
-    state["last_linkedin_run_at"] = kb.now_iso()
-    state["last_linkedin_stats"] = {"new_vacancies": counts["new"], "updated_vacancies": counts["updated"],
-                                    "total_fetched_this_run": counts["fetched"], "linkedin_days": days}
-    selection_id = _save_and_select(vacancies, companies, state, "rebuild")
-    linkedin_staged_path().unlink(missing_ok=True)
-    return {"new_vacancies": counts["new"], "updated_vacancies": counts["updated"],
-            "total_in_kb": len(vacancies), "selection_id": selection_id,
-            "collected": collected_text(state, days)}
+        f"The next LinkedIn run merges them first too.")
 
 
 def run_source(name: str, check_contracts: bool = True) -> dict:
@@ -1383,7 +1647,7 @@ def _run_mode(args, staged: Optional[dict]) -> dict:
     if args.links:
         return run_links()
     if args.linkedin:
-        return merge_linkedin(staged)
+        return finish_linkedin(staged)
     if args.top:
         return run_top(check_contracts=not args.skip_contracts)
     if args.rest:
@@ -1412,8 +1676,8 @@ def main() -> None:
     mode.add_argument("--rest", action="store_true",
                       help="what the top run left: the whole base (see run_rest)")
     mode.add_argument("--linkedin", action="store_true",
-                      help="LinkedIn alone, beside any other run: fetched without holding "
-                           "the base, then merged when the base is free (see fetch_linkedin_apart)")
+                      help="LinkedIn alone, beside any other run: walked pair by pair without "
+                           "holding the base, each pair merged when the base is free (see walk_linkedin)")
     mode.add_argument("--links", action="store_true",
                       help="only the links of the shortlist checked again (see run_links)")
     mode.add_argument("--ai", action="store_true",
@@ -1424,8 +1688,8 @@ def main() -> None:
                       help="one source fetched and processed as the top run processes what it "
                            "brought (see run_source, task 0148)")
     parser.add_argument("--staged", action="store_true",
-                        help="with --linkedin: merge the fetch an earlier LinkedIn run kept and did "
-                             "not merge, without fetching again (task 0135)")
+                        help="with --linkedin: merge the pairs an earlier LinkedIn run read and did "
+                             "not merge, without walking again (tasks 0135, 0153)")
     parser.add_argument("--read", action="store_true",
                         help="with --links: the vacancies left unread instead, checked open "
                              "and the open ones read (see run_unread, task 0129)")
@@ -1481,14 +1745,17 @@ def main() -> None:
                           else {"source": args.source} if kind == "source" else None):
         try:
             staged = None
-            if args.linkedin:
-                staged = kept_linkedin_fetch() if args.staged else fetch_linkedin_apart()
+            if args.linkedin and args.staged:
+                staged = staged_linkedin()
+            elif args.linkedin:
+                staged = walk_linkedin(log_path)
             # Marks the run as going in the database (the app's indicator), and
             # refuses to start while another run is alive — of any identity: the
-            # base is shared. The LinkedIn run waits for it instead: its fetch
-            # is done, and the merge takes minutes.
+            # base is shared. The LinkedIn run waits for it instead: its walk
+            # is done, and what is left of its merge takes minutes.
             if args.linkedin and staged is None:
-                result = {"collected": "nothing: this identity does not fetch LinkedIn"}
+                result = {"collected": "nothing: this identity does not fetch LinkedIn"
+                          if not args.staged else "nothing: no LinkedIn pairs wait for their merge"}
             else:
                 try:
                     with contextlib.ExitStack() as held:
@@ -1501,8 +1768,8 @@ def main() -> None:
                         result = _run_mode(args, staged)
                 except Exception as exc:
                     # hours of fetching are kept on disk; say so where it is seen (task 0135)
-                    if staged and staged.get("records") and linkedin_staged_path().exists():
-                        report_unmerged(staged, exc)
+                    if args.linkedin:
+                        report_unmerged(exc)
                     raise
         except runstate.AlreadyRunningError as exc:
             progress.log(f"!! not started: {exc}")

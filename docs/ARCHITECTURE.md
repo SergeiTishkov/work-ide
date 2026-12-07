@@ -1141,23 +1141,17 @@ Two runs cannot hold the base at once (`tools/runstate.py`: each loads the
 whole base and saves it whole), so only the network part runs beside the
 others:
 
-- `pipeline.py --linkedin` fetches LinkedIn's window without holding the
-  base (`fetch_linkedin_apart`): the window is read from the state, the base
-  is only asked whether it holds a LinkedIn vacancy (`db.any_from_source`),
-  and the records go to `data/identities/<p>/runs/linkedin_fetched.json`.
-  Then it waits for the base (`PipelineRun(wait=True)`, the stage "wait for
-  the base") and merges (`merge_linkedin`): the records, the window
-  (`note_linkedin_window`), and the top run's steps on the top classes and
-  what LinkedIn brought (`process_top`, shared with `run_top`). The
-  selection is a "rebuild", so the top run stays the baseline of what is
-  fresh: its vacancies stay fresh, and LinkedIn's new ones are fresh too. A
-  fetch that brought nothing records its failure in the state without
-  loading the base; the coverage stays, so the next run asks for those days.
-  A run that fails after the fetch was kept (on 2026-11-20 the base's schema
-  was upgraded during a fetch of 22 hours) leaves the file and an entry in
-  `emergency.md` (`tools/emergency.py`, task 0135); `pipeline.py --linkedin
-  --staged` (queue: `linkedin` with `{"staged": true}`) merges the kept
-  fetch without fetching again.
+- `pipeline.py --linkedin` walks LinkedIn without holding the base, pair by
+  pair, and merges each pair as it is read (task 0153, "LinkedIn pair by
+  pair" below). Until 2026-12-07 it fetched the whole window first
+  (`fetch_linkedin_apart`, records kept in `runs/linkedin_fetched.json`),
+  then waited for the base and merged all of it at once (`merge_linkedin`).
+  A merge that fails leaves the pairs in `runs/linkedin_pending.json` and
+  an entry in `emergency.md` (`tools/emergency.py`, task 0135: on
+  2026-11-20 the base's schema was upgraded during a fetch of 22 hours);
+  `pipeline.py --linkedin --staged` (queue: `linkedin` with
+  `{"staged": true}`) merges them without walking again, and the next
+  LinkedIn run merges them first.
 - `pipeline.py --top` fetches every source but LinkedIn; its `collected`
   line says LinkedIn is fetched apart.
 - `pipeline.py --rest` fetches nothing. It read LinkedIn's window again after
@@ -1190,22 +1184,62 @@ log of its task lacking "pipeline finished" is queued again, up to
 `MAX_ATTEMPTS` starts, then failed with the log's last line. (Removed with
 the session itself on 2026-12-04, task 0148: the worker runs the pipeline.)
 
-**The walk is kept as it goes** (task 0149). On 2026-12-04 the walk of
-sharp, 189 pairs, was at 32 after six hours with 548 answers 429; its own
-estimate was 31 hours more, and an interruption started it from the first
-pair. The fetcher writes the walk (its records, the pairs done, the
-descriptions read, its counts and pause) to
-`runs/linkedin_walk.json` after every pair and every 10 description reads
-(`fetch_linkedin.fetch(checkpoint_to=...)`), never in the middle of a pair.
-A LinkedIn run that finds it goes on from there when it asks the same
-pairs (the keywords, the countries, the paging), and starts anew when they
-changed. The window is not part of the match: the remaining pairs are asked
-for the days since the last collection as they are on the day of the
-resume, and the run keeps the start and the coverage of the run it
-continues (`checkpoint_run`), so the pairs read before are not taken for
-covered up to the resume. A kept walk older than `LINKEDIN_FULL_DAYS` starts
-anew. The file is removed once the fetch is staged; a fetch that crashed
-keeps it.
+**The walk was kept as it went** (task 0149, 2026-12-04 to 2026-12-07). The
+walk of sharp, 189 pairs, was at 32 after six hours with 548 answers 429,
+and an interruption started it from the first pair. The fetcher wrote
+`runs/linkedin_walk.json` after every pair and every 10 description reads,
+and a run started again went on from it. Replaced by the coverage per pair
+(task 0153): a run cut short leaves its read pairs merged and covered, and
+the next run reads the others first. A walk file an older run left is
+merged as pending pairs by the next LinkedIn run (`adopt_older_linkedin_files`),
+its pairs covered to its start when it is no older than `LINKEDIN_FULL_DAYS`
+and met no error; so is a kept `runs/linkedin_fetched.json`, which names no
+pairs and moves no coverage.
+
+### LinkedIn pair by pair (2026-12-07)
+
+The owner, 2026-12-07 (task 0153): a LinkedIn run takes 8-20 hours (on
+2026-12-05, 106 of 189 pairs in 20 hours, 1 314 answers 429) and nothing
+it found reached the app before its end; a run stopped half way (7 374
+vacancies, 2026-12-06) left them in a file. They asked for each pair to go
+into work as soon as it is read: read the pair, save it, move its coverage,
+process it. Moving one coverage at the end of the walk was proposed and
+declined.
+
+- **Coverage per pair**, `state.linkedin_pairs["<keyword> @ <country>"] =
+  {covered_to}`: the start of the pair's last read that was merged and met
+  no error. Each pair is asked for the days from that date to today, both
+  included, at most `LINKEDIN_FULL_DAYS` (`pair_window`); a pair without one
+  falls back to `linkedin_covered_to`, the single coverage of the runs
+  before. The walk reads the least recently covered pairs first
+  (`linkedin_pairs_in_order`), so a run cut short is gone on from by the
+  next with no checkpoint. A pair that failed keeps its coverage and goes
+  first next time.
+- **The walk** (`fetch_linkedin.walk_pairs`, called by `walk_linkedin`)
+  hands each pair's records over before the next pair is read; it reads no
+  descriptions. They are added to `runs/linkedin_pending.json`, and the
+  pending pairs are merged when the base is free
+  (`PipelineRun(wait=False)`); while another run holds it they wait, and the
+  walk goes on. A failed merge leaves them pending for the end of the walk.
+- **A pair's merge** (`merge_linkedin_pairs`) touches only its own
+  vacancies. Measured on the merges of 2026-11-21 and 2026-11-27: loading
+  the base took 1-2.5 min, saving it 1-2 min, rescoring the top 1 min three
+  to four times, recording the selection 15-20 s, 5-8 minutes per merge
+  whatever was merged. For 189 pairs that would be 15-25 hours of holding
+  the base. So the merge loads the pair's vacancies by id
+  (`kb.load_vacancies(ids)`), merges and scores the records, reads the
+  pages of the top and the unread stack among them, saves them (an
+  upsert), lists them in the latest selection (`selections.list_in_latest`),
+  queues the AI read, and moves the pair's coverage. The pages read are the
+  run's `TOP_DESCRIPTION_LIMIT` and `TOP_WANTED_LIMIT`, shared out over the
+  pairs (`PairBudget`): a pair gets its part of what is left.
+- **The end of the walk** (`finish_linkedin`, waiting for the base): the
+  pairs still pending merged, then the top run's whole-base steps
+  (`process_top`: the top rescored, the AI check, near-duplicates, links,
+  companies, application channels, company facts) without reading pages
+  again, and a "rebuild" selection.
+- The full cycle (no flag) still fetches LinkedIn inline and moves
+  `linkedin_covered_to` only.
 
 The pacing of the fetch changed the same day (docs/sources/linkedin.md, "429
 and dropped connections"; "What each query brought").
@@ -1521,9 +1555,8 @@ is saved once, at the end of a run, so a run cut off lost all of it.
   and saved at once, so the posting leaves the unread. A vacancy of another
   board found open in the last `UNREAD_OPEN_HOURS` (24) and not read since
   (`pipeline.opened_lately`) goes straight to the page read, not asked again.
-- **The AI read** saves each answer as it comes; **the LinkedIn walk** keeps
-  a checkpoint of its own (`runs/linkedin_walk.json`; "LinkedIn beside the
-  other sources"); **a CV/CL batch** already skipped the documents made.
+- **The AI read** saves each answer as it comes; **the LinkedIn walk** merges
+  each pair as it is read and covers it ("LinkedIn pair by pair"); **a CV/CL batch** already skipped the documents made.
   The other stages are not kept: started again, they cost minutes.
 - **The app** draws a bar from the progress lines (`progress.Progress`,
   "(41%)") on the running step, and on the task while its steps are folded;

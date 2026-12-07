@@ -32,7 +32,7 @@ import unicodedata
 from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Iterator, Optional
+from typing import Iterable, Iterator, Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import common  # noqa: E402
@@ -256,29 +256,41 @@ def any_from_source(source: str) -> bool:
                             (source,)).fetchone() is not None
 
 
-def load_vacancies() -> dict:
+def load_vacancies(ids: Optional[Iterable[str]] = None) -> dict:
     """Every vacancy in the base, keyed by id, with the active identity's
     verdict on it. A vacancy the identity has not scored yet comes without
     `computed`. A missing database reads as empty — reading must not create
-    files (tests and fresh identities rely on that)."""
+    files (tests and fresh identities rely on that).
+
+    `ids`: only those vacancies, the ones the base holds (the LinkedIn run's
+    merge of one pair, task 0153: its own vacancies, not 200 000)."""
     prefix = identity()
     if not exists():
         return {}
     with session() as conn:
+        only = ""
+        if ids is not None:
+            conn.execute("CREATE TEMP TABLE IF NOT EXISTS wanted_ids (id TEXT PRIMARY KEY)")
+            conn.execute("DELETE FROM wanted_ids")
+            conn.executemany("INSERT OR IGNORE INTO wanted_ids (id) VALUES (?)", ((i,) for i in ids))
+            only = " AND {col} IN (SELECT id FROM wanted_ids)"
         rows = conn.execute(
             "SELECT v.id, v.data, vi.computed, vi.duplicate_of FROM vacancies v "
-            "LEFT JOIN vacancy_identity vi ON vi.vacancy_id = v.id AND vi.identity_id = ?",
+            "LEFT JOIN vacancy_identity vi ON vi.vacancy_id = v.id AND vi.identity_id = ?"
+            + (" WHERE 1" + only.format(col="v.id") if only else ""),
             (prefix,))
         records = {vid: join_record(data, computed, dup) for vid, data, computed, dup in rows}
         # The copy the person answered stays the one shown (kb.mark_duplicates).
         for vid, status in conn.execute(
                 "SELECT vacancy_id, feedback_status FROM vacancy_identity "
-                "WHERE identity_id = ? AND feedback_status != 'new'", (prefix,)):
+                "WHERE identity_id = ? AND feedback_status != 'new'" + only.format(col="vacancy_id"),
+                (prefix,)):
             if vid in records:
                 records[vid]["_feedback"] = status
         # The cheap model's answers (tools/ai_screen.py), for score.py to read.
         for vid, th, bh, result in conn.execute(
-                "SELECT vacancy_id, text_hash, brief_hash, result FROM ai_screens WHERE identity_id = ?",
+                "SELECT vacancy_id, text_hash, brief_hash, result FROM ai_screens WHERE identity_id = ?"
+                + only.format(col="vacancy_id"),
                 (prefix,)):
             if vid in records:
                 try:

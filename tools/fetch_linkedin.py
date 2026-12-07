@@ -38,7 +38,7 @@ import re
 import sys
 import time
 from pathlib import Path
-from typing import List, Optional
+from typing import Callable, List, Optional
 from urllib.parse import quote_plus
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -451,6 +451,9 @@ class _Walk:
         self.queries = 0
         self.split_queries = 0
         self.capped = 0
+        # Vacancies found over the whole walk; `records` holds one pair's
+        # alone when the walk goes pair by pair (walk_pairs).
+        self.found = 0
         self.errors: List[str] = []
         self.counts = {"rate_limited": 0, "dropped": 0}
         self.pacer = _Pacer()
@@ -527,6 +530,7 @@ class _Walk:
                 rec["found_by"] = [asked]
                 self.by_url[rec["url"]] = rec
                 self.records.append(rec)
+                self.found += 1
             # Past the end of a list the guest search may repeat cards it has
             # already served. Only this query's own cards count: a page of
             # vacancies another query already found is still a page that
@@ -534,6 +538,14 @@ class _Walk:
             if not fresh_here:
                 return False
         return start >= RESULTS_CEILING
+
+    def pair(self, keyword: str, country: str, split_at_ceiling: bool) -> None:
+        """One (keyword, country): its query, and the narrower ones when it
+        reached the ceiling."""
+        if self.query(keyword, country, country):
+            self.capped += 1
+            if split_at_ceiling:
+                self.split(keyword, country)
 
     def split(self, keyword: str, country: str) -> None:
         """The narrower queries for a (keyword, country) at the ceiling."""
@@ -545,26 +557,8 @@ class _Walk:
             self.split_queries += 1
             self.query(words, place, country, narrower=True)
 
-    # What a checkpoint keeps of the walk (task 0149). Saved between two
-    # pairs only, so it never holds half a pair.
-    KEPT = ("records", "cards_seen", "pages_read", "queries", "split_queries", "capped", "errors",
-            "counts", "stats")
-
-    def to_json(self) -> dict:
-        return {**{name: getattr(self, name) for name in self.KEPT}, "pause": self.pacer.pause}
-
-    def restore(self, kept: dict) -> None:
-        for name in self.KEPT:
-            if name in kept:
-                setattr(self, name, kept[name])
-        self.by_url = {rec["url"]: rec for rec in self.records if isinstance(rec, dict) and rec.get("url")}
-        try:
-            self.pacer.pause = min(MAX_PAUSE_SECONDS, max(PAUSE_SECONDS, float(kept.get("pause") or 0)))
-        except (TypeError, ValueError):
-            pass
-
     def note(self) -> str:
-        return (f"{self.pages_read} pages, {len(self.records)} vacancies, "
+        return (f"{self.pages_read} pages, {self.found} vacancies, "
                 f"{self.capped} at the ceiling, {self.split_queries} narrower queries"
                 + (f", {self.counts['rate_limited']} x 429" if self.counts["rate_limited"] else "")
                 + (f", pause {self.pacer.pause:.1f} s" if self.pacer.pause > PAUSE_SECONDS else "")
@@ -594,39 +588,39 @@ def _write_stats(path: Optional[Path], walk: "_Walk", posted_within_days) -> Non
         common.eprint(f"[linkedin] query stats not written: {exc}")
 
 
+# The walk's checkpoint of task 0149, kept by the fetch until 2026-12-07.
+# Since task 0153 the LinkedIn run moves each pair's coverage as the pair is
+# read, and that is what a run cut short goes on from; a checkpoint an older
+# run left is read once more so its vacancies are merged (pipeline.py).
 CHECKPOINT_VERSION = 1
-# A description read is saved with its record every this many reads.
-CHECKPOINT_EVERY_READS = 10
 
 
 def read_checkpoint(path: Optional[Path]) -> Optional[dict]:
-    """A walk kept by fetch(checkpoint_to=...) that never ended, or None."""
+    """A walk an older run kept and never ended, or None."""
     if path is None or not Path(path).exists():
         return None
     try:
         kept = common.load_json(Path(path), default=None)
-    except Exception as exc:  # noqa: BLE001 - an unreadable checkpoint is a walk from the start
-        common.eprint(f"[linkedin] the kept walk {path} is not readable ({exc}); the walk starts anew")
+    except Exception as exc:  # noqa: BLE001 - an unreadable checkpoint holds nothing to merge
+        common.eprint(f"[linkedin] the kept walk {path} is not readable ({exc})")
         return None
     if not isinstance(kept, dict) or kept.get("version") != CHECKPOINT_VERSION:
         return None
     return kept
 
 
-def _save_checkpoint(path: Optional[Path], plan: dict, run: Optional[dict], walk: "_Walk",
-                     pairs_done: List[list], read: List[str]) -> None:
-    """The walk as it stands, rewritten atomically. Never raises: without it
-    the walk goes on, it only cannot be resumed from here."""
-    if path is None:
-        return
-    from datetime import datetime, timezone
+def plan_pairs(keywords: Optional[List[str]] = None, locations: Optional[List[str]] = None,
+               skip_locations: Optional[List[str]] = None):
+    """(keywords, locations) a walk asks: the given ones, or the identity's
+    stack and market tiers; less the countries LinkedIn does not search
+    (task 0050), which stay markets for the scoring."""
+    import markets
 
-    try:
-        common.save_json_atomic(Path(path), {
-            "version": CHECKPOINT_VERSION, "saved_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-            "plan": plan, "run": run or {}, "pairs_done": pairs_done, "read": read, "walk": walk.to_json()})
-    except Exception as exc:  # noqa: BLE001
-        common.eprint(f"[linkedin] the walk's checkpoint not written: {exc}")
+    profile = common.load_profile()
+    keywords = list(keywords or (profile.get("tech_stack", {}).get("core") or [])[:3])
+    locations = locations or markets.target_locations(profile)
+    skipped = set(skip_locations or ())
+    return keywords, [location for location in locations if location not in skipped]
 
 
 def fetch(keywords: Optional[List[str]] = None,
@@ -637,75 +631,31 @@ def fetch(keywords: Optional[List[str]] = None,
           split_at_ceiling: bool = True,
           timeout: int = common.DEFAULT_TIMEOUT,
           query_stats_to: Optional[Path] = None,
-          skip_locations: Optional[List[str]] = None,
-          checkpoint_to: Optional[Path] = None,
-          checkpoint_run: Optional[dict] = None):
+          skip_locations: Optional[List[str]] = None):
     """Walks (keyword × country) pairs and returns (records, note).
 
-    keywords/locations come from <prefix>_sources.yaml -> params. Locations
-    default to the active identity's market tiers, so that the country list
-    lives in one place (see tools/markets.py). Each pair is read page after
-    page until its list ends; a pair that reaches the guest search's ceiling
-    is split into narrower queries (split_at_ceiling, see SPLIT_REGIONS).
-    query_stats_to: a file for what each query brought (query_stats_path),
-    rewritten after every pair. skip_locations: countries of the market tiers
-    LinkedIn does not search (task 0050); they stay markets for the scoring.
-    checkpoint_to: a file the walk is kept in after every pair and every
-    CHECKPOINT_EVERY_READS description reads (task 0149); a walk of the same
-    pairs found there goes on from where it stopped instead of starting
-    anew. checkpoint_run is kept beside it for the caller (read_checkpoint).
-    The caller removes the file once it has what fetch() returned.
+    keywords/locations come from <prefix>_sources.yaml -> params (plan_pairs).
+    Each pair is read page after page until its list ends; a pair that
+    reaches the guest search's ceiling is split into narrower queries
+    (split_at_ceiling, see SPLIT_REGIONS). query_stats_to: a file for what
+    each query brought (query_stats_path), rewritten after every pair.
+    For the full pipeline run and main(); the LinkedIn run walks pair by pair
+    (walk_pairs).
     """
-    import markets
     import progress
 
-    profile = common.load_profile()
-    keywords = keywords or (profile.get("tech_stack", {}).get("core") or [])[:3]
-    locations = locations or markets.target_locations(profile)
-    skipped = set(skip_locations or ())
-    locations = [location for location in locations if location not in skipped]
-
+    keywords, locations = plan_pairs(keywords, locations, skip_locations)
     if not keywords or not locations:
         return [], "nothing to query: the keyword or country list is empty"
 
     walk = _Walk(max_pages, posted_within_days, timeout)
-    # The walk's checkpoint (task 0149): the same pairs, read the same way.
-    # The window is not part of it: a walk resumed days later is asked for
-    # the days since the last collection as they are now (the caller's), so
-    # its remaining pairs cover the days the interruption added.
-    plan = {"keywords": list(keywords), "locations": list(locations), "max_pages": max_pages,
-            "split_at_ceiling": bool(split_at_ceiling), "enrich_limit": enrich_limit}
-    checkpoint = Path(checkpoint_to) if checkpoint_to else None
-    pairs_done: List[list] = []
-    read: List[str] = []
-    kept = read_checkpoint(checkpoint)
-    if kept is not None and kept.get("plan") == plan:
-        walk.restore(kept.get("walk") or {})
-        pairs_done = [list(pair) for pair in kept.get("pairs_done") or []]
-        read = list(kept.get("read") or [])
-        progress.log(f"   the walk kept at {kept.get('saved_at')} goes on: {len(pairs_done)} of "
-                     f"{len(keywords) * len(locations)} pairs done, {len(walk.records)} vacancies, "
-                     f"{len(read)} descriptions read")
-    elif kept is not None:
-        progress.log(f"   the walk kept at {kept.get('saved_at')} asked other pairs (the keywords or "
-                     f"countries changed); the walk starts anew")
-    done = {tuple(pair) for pair in pairs_done}
     # A full walk reads every page of every pair and can take hours; it says
     # how far along it is rather than going quiet until the end.
     tick = progress.Progress(len(keywords) * len(locations), "linkedin pairs")
-    tick.done = tick.done_at_last_report = len(done & {(k, l) for k in keywords for l in locations})
     stats_path = Path(query_stats_to) if query_stats_to else None
-
     for keyword in keywords:
         for location in locations:
-            if (keyword, location) in done:
-                continue
-            if walk.query(keyword, location, location):
-                walk.capped += 1
-                if split_at_ceiling:
-                    walk.split(keyword, location)
-            pairs_done.append([keyword, location])
-            _save_checkpoint(checkpoint, plan, checkpoint_run, walk, pairs_done, read)
+            walk.pair(keyword, location, split_at_ceiling)
             _write_stats(stats_path, walk, posted_within_days)
             tick.note = f"{walk.note()} - last: {keyword} / {location}"
             tick()
@@ -728,13 +678,8 @@ def fetch(keywords: Optional[List[str]] = None,
     if enrich_limit:
         records.sort(key=lambda r: 0 if _looks_like_dev_role(r["title"]) else 1)
         to_read = records[:enrich_limit]
-        already = set(read)
-        enriched = sum(1 for rec in to_read if rec["url"] in already and rec.get("description_text"))
         read_tick = progress.Progress(len(to_read), "linkedin descriptions")
-        read_tick.done = read_tick.done_at_last_report = sum(1 for rec in to_read if rec["url"] in already)
         for rec in to_read:
-            if rec["url"] in already:
-                continue
             # The whole page's facts rather than only its text: the request is
             # the same, and until 2026-09-13 this loop threw away the employer's
             # stated engagement, salary and TELECOMMUTE declaration that
@@ -749,9 +694,6 @@ def fetch(keywords: Optional[List[str]] = None,
                 rec["workplace_type"] = facts["workplace_type"]
             if facts.get("salary_raw"):
                 rec["salary_raw"] = facts["salary_raw"]
-            read.append(rec["url"])
-            if len(read) % CHECKPOINT_EVERY_READS == 0:
-                _save_checkpoint(checkpoint, plan, checkpoint_run, walk, pairs_done, read)
             time.sleep(PAUSE_SECONDS)
             read_tick.note = f"{enriched} with a description"
             read_tick()
@@ -769,6 +711,56 @@ def fetch(keywords: Optional[List[str]] = None,
     if errors:
         note_parts.append("errors: " + "; ".join(errors[:3]))
     return records, "; ".join(note_parts)
+
+
+def walk_pairs(pairs: List[tuple], on_pair: Callable[[str, str, List[dict], dict], None],
+               max_pages: int = MAX_PAGES, split_at_ceiling: bool = True,
+               timeout: int = common.DEFAULT_TIMEOUT,
+               query_stats_to: Optional[Path] = None) -> str:
+    """The LinkedIn run's walk, pair by pair (task 0153): for each
+    (keyword, country, days) in the order given, its queries are read (split
+    at the ceiling, as fetch() does) for the postings of its own last `days`,
+    then on_pair(keyword, country, records, info) is called before the next
+    pair starts. `records` are the pair's own, a vacancy another pair found
+    too included (its found_by names this pair's queries); `info`:
+    started_at (UTC, before the pair's first request), days, failed (a query
+    of the pair gave up, or its cards stopped parsing) and errors. Reads no
+    descriptions: the caller does, for what it keeps. Returns the walk's note.
+    """
+    import progress
+    from datetime import datetime, timezone
+
+    walk = _Walk(max_pages, None, timeout)
+    tick = progress.Progress(len(pairs), "linkedin pairs")
+    stats_path = Path(query_stats_to) if query_stats_to else None
+    for keyword, location, days in pairs:
+        walk.posted_within_days = days
+        walk.records, walk.by_url = [], {}
+        errors_before, cards_before = len(walk.errors), walk.cards_seen
+        started_at = datetime.now(timezone.utc)
+        walk.pair(keyword, location, split_at_ceiling)
+        errors = walk.errors[errors_before:]
+        # The key defence against changed markup, per pair: cards arrived and
+        # not one parsed is a broken parser, not an empty market.
+        if walk.cards_seen > cards_before and not walk.records:
+            walk.errors.append(f"{keyword}/{location}: the page format changed: "
+                               f"{walk.cards_seen - cards_before} cards received, none could be parsed")
+            errors = walk.errors[errors_before:]
+        _write_stats(stats_path, walk, days)
+        on_pair(keyword, location, walk.records,
+                {"started_at": started_at.isoformat(), "days": days, "failed": bool(errors),
+                 "errors": errors})
+        tick.note = f"{walk.note()} - last: {keyword} / {location}"
+        tick()
+    note = (f"queries {walk.queries} ({walk.capped} at the ceiling, {walk.split_queries} narrower), "
+            f"pages {walk.pages_read}, cards {walk.cards_seen}, vacancies {walk.found}")
+    if walk.counts["rate_limited"]:
+        note += f"; rate limited {walk.counts['rate_limited']} times"
+    if walk.counts["dropped"]:
+        note += f"; connection dropped {walk.counts['dropped']} times"
+    if walk.errors:
+        note += "; errors: " + "; ".join(walk.errors[:3])
+    return note
 
 
 # ---------------------------------------------------------------------------

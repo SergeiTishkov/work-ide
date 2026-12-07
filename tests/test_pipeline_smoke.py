@@ -342,6 +342,32 @@ def test_linkedin_is_asked_for_the_days_since_the_last_collection_both_included(
     assert pipeline.linkedin_window_of(failed, False, now) == full
 
 
+def test_each_linkedin_pair_is_asked_for_the_days_since_its_own_read_oldest_first():
+    """Task 0153: coverage per pair; a pair without one has the single
+    coverage of the runs before, so the first pair-by-pair run asks no pair
+    for more days than the run before it would have."""
+    from datetime import datetime, timezone
+
+    now = datetime(2026, 12, 7, 12, tzinfo=timezone.utc)
+    state = {"linkedin_covered_to": "2026-12-04T12:00:00+00:00"}
+    pipeline.note_pair_covered(state, "C#", "Spain", "2026-12-06T12:00:00+00:00")
+    pipeline.note_pair_covered(state, "C#", "France", "2026-12-07T01:00:00+00:00")
+    order = pipeline.linkedin_pairs_in_order(state, ["C#"], ["France", "Spain", "Israel"], True, now)
+    assert order == [("C#", "Israel", 4), ("C#", "Spain", 2), ("C#", "France", 1)]
+    assert pipeline.linkedin_pairs_in_order({}, ["C#"], ["France", "Spain"], True, now) ==         [("C#", "France", 7), ("C#", "Spain", 7)], "never read: the full window, the configured order"
+    assert pipeline.linkedin_pairs_in_order(state, ["C#"], ["Spain"], False, now) == [("C#", "Spain", 7)],         "no LinkedIn vacancy in the base: the full window"
+
+
+def test_the_pages_a_linkedin_run_reads_are_shared_out_over_its_pairs():
+    budget = pipeline.PairBudget(4, head=100, wanted=40)
+    assert budget.share(1) == (25, 10)
+    budget.spend(1, {"considered": 3, "unread_stack": 1})   # a quiet pair leaves its share to the rest
+    assert budget.share(1) == (33, 13)
+    assert budget.share(3) == (98, 39), "the pairs left pending, merged at once"
+    budget.spend(3, {"considered": 300, "unread_stack": 100})
+    assert budget.share(1) == (0, 0), "the run's budget is spent"
+
+
 def test_the_top_subset_is_the_top_classes_and_what_this_run_brought():
     vacancies = {
         "hot": {"computed": {"classification": "hot_lead"}},
@@ -434,97 +460,193 @@ def _quiet_top(monkeypatch):
     return seen
 
 
-def test_the_linkedin_run_fetches_apart_then_merges_like_the_top_run(isolated_data_dir, monkeypatch):
+_PAIRS_CONFIG = [{"name": "linkedin", "params": {"keywords": [".NET"],
+                                                  "locations": ["United Kingdom", "Germany"]}}]
+
+
+def _walk_of(cards, walks, check=None):
+    """fetch_linkedin.walk_pairs, with the cards of each country given."""
+    from datetime import datetime, timezone
+
+    def fake(pairs, on_pair, **_kwargs):
+        walks.append(list(pairs))
+        for keyword, location, days in pairs:
+            if check:
+                check(keyword, location)
+            failed = cards[location] is None
+            on_pair(keyword, location, [_linkedin_card(n) for n in cards[location] or []],
+                    {"started_at": datetime.now(timezone.utc).isoformat(), "days": days, "failed": failed,
+                     "errors": [f"{keyword}/{location}: HTTPError"] if failed else []})
+        return f"queries {len(pairs)}"
+    return fake
+
+
+def test_the_linkedin_run_merges_each_pair_as_it_is_read(isolated_data_dir, monkeypatch):
+    """Task 0153 (the owner, 2026-12-07): read a pair, save it, move its
+    coverage, process it; the whole-base steps wait for the end of the walk."""
     import db
+    import fetch_linkedin
     import runstate
 
-    asked = {}
-
-    def linkedin(**params):
-        asked.update(params)
-        # the fetch holds LinkedIn, not the base: another run may hold the base
+    def check(_keyword, location):
+        # the walk holds LinkedIn, not the base: another run may hold the base
         assert runstate.LinkedInFetch(wait=False).path.exists()
         assert runstate.current() is None
-        return [_linkedin_card(1), _linkedin_card(2)], "queries 1, pages 1"
+        if location == "Germany":
+            assert len(kb.load_vacancies()) == 1, "the pair read before is in the base already"
 
-    monkeypatch.setattr(pipeline, "FETCHERS", {"linkedin": linkedin})
-    monkeypatch.setattr(pipeline, "load_sources_config",
-                        lambda: [{"name": "linkedin", "params": {"keywords": [".NET"]}}])
+    walks = []
+    monkeypatch.setattr(fetch_linkedin, "walk_pairs", _walk_of({"United Kingdom": [1], "Germany": [2]},
+                                                               walks, check))
+    monkeypatch.setattr(pipeline, "load_sources_config", lambda: _PAIRS_CONFIG)
     seen = _quiet_top(monkeypatch)
 
-    staged = pipeline.fetch_linkedin_apart()
-    assert asked["posted_within_days"] == pipeline.LINKEDIN_FULL_DAYS, "no collection known: the full window"
-    assert asked["keywords"] == [".NET"]
-    assert str(asked["query_stats_to"]).startswith(str(common.DATA_DIR / "runs"))
-    assert pipeline.linkedin_staged_path().exists(), "kept until it is merged"
-    assert kb.load_vacancies() == {}, "the fetch writes nothing into the base"
+    walked = pipeline.walk_linkedin()
+    assert walks == [[(".NET", "United Kingdom", 7), (".NET", "Germany", 7)]], \
+        "no collection known: the full window"
+    assert len(seen["described"]) == 1, "a pair's merge reads the pages of its own vacancies"
+    state = common.load_json(common.STATE_PATH, default={})
+    assert set(state["linkedin_pairs"]) == {".NET @ United Kingdom", ".NET @ Germany"}
+    assert not pipeline.linkedin_pending_path().exists()
     assert not runstate.LinkedInFetch(wait=False).path.exists(), "LinkedIn is free again"
 
+    seen.clear()
     with runstate.PipelineRun(wait=True):
-        result = pipeline.merge_linkedin(staged)
-    assert result["new_vacancies"] == 2
-    assert "the full window" in result["collected"]
-    assert len(kb.load_vacancies()) == 2
-    assert seen["described"] == set(kb.load_vacancies()), "the top run's steps, on what LinkedIn brought"
-    assert not pipeline.linkedin_staged_path().exists()
+        result = pipeline.finish_linkedin(walked)
+    assert "described" not in seen, "the end of the walk does not read pages again"
+    assert result["new_vacancies"] == 2 and len(kb.load_vacancies()) == 2
+    assert "2 pairs" in result["collected"] and "2 covered" in result["collected"]
     state = common.load_json(common.STATE_PATH, default={})
-    assert state["linkedin_covered_to"] == staged["started_at"]
-    assert state["last_linkedin_stats"]["new_vacancies"] == 2
+    assert state["last_linkedin_stats"]["pairs_covered"] == 2
     with db.session() as conn:
         assert conn.execute("SELECT kind FROM selections").fetchall() == [("rebuild",)], \
             "a rebuild: the top run's vacancies stay fresh, LinkedIn's new ones too"
 
-    # the next run asks for the days since this one, both included
-    asked.clear()
-    pipeline.fetch_linkedin_apart()
-    assert asked["posted_within_days"] == 1
+    # the next run asks each pair for the days since its own read, both included
+    walks.clear()
+    monkeypatch.setattr(fetch_linkedin, "walk_pairs", _walk_of({"United Kingdom": [1], "Germany": [2]}, walks))
+    pipeline.walk_linkedin()
+    assert [days for _k, _l, days in walks[0]] == [1, 1]
 
 
-def test_a_kept_fetch_is_merged_without_fetching_again_and_a_failure_is_an_emergency(isolated_data_dir, monkeypatch):
+def test_pairs_read_while_the_base_is_busy_wait_and_a_failed_merge_is_an_emergency(isolated_data_dir, monkeypatch):
     """Task 0135: on 2026-11-20 a LinkedIn fetch of 22 hours was kept but not
     merged (the base's schema changed under it); `--staged` merges it."""
     import emergency
+    import fetch_linkedin
     import runstate
 
-    monkeypatch.setattr(pipeline, "FETCHERS", {"linkedin": lambda **_: ([_linkedin_card(1)], "queries 1")})
-    monkeypatch.setattr(pipeline, "load_sources_config", lambda: [{"name": "linkedin"}])
+    walks = []
+    monkeypatch.setattr(fetch_linkedin, "walk_pairs", _walk_of({"United Kingdom": [1], "Germany": [2]}, walks))
+    monkeypatch.setattr(pipeline, "load_sources_config", lambda: _PAIRS_CONFIG)
     _quiet_top(monkeypatch)
-    with pytest.raises(SystemExit):
-        pipeline.kept_linkedin_fetch()
-    staged = pipeline.fetch_linkedin_apart()
+    assert pipeline.staged_linkedin() is None, "nothing waits"
 
-    pipeline.report_unmerged(staged, RuntimeError("the database has schema version 12, newer than this code (11)"))
+    with runstate.PipelineRun():
+        pipeline.walk_linkedin()
+    assert kb.load_vacancies() == {}, "the base was busy: nothing written"
+    assert len(pipeline.load_pending()) == 2
+
+    pipeline.report_unmerged(RuntimeError("the database has schema version 12, newer than this code (11)"))
     [entry] = emergency.entries()
-    assert "LinkedIn fetch kept, not merged" in entry and "1 records" in entry
-    assert "schema version 12" in entry and str(pipeline.linkedin_staged_path()) in entry
+    assert "LinkedIn pairs kept, not merged" in entry and "2 records" in entry
+    assert "schema version 12" in entry and str(pipeline.linkedin_pending_path()) in entry
     assert "--linkedin --staged" in entry
 
-    monkeypatch.setattr(pipeline, "FETCHERS", {"linkedin": lambda **_: pytest.fail("fetched again")})
-    kept = pipeline.kept_linkedin_fetch()
-    assert kept["started_at"] == staged["started_at"] and len(kept["records"]) == 1
+    monkeypatch.setattr(fetch_linkedin, "walk_pairs", lambda *_a, **_k: pytest.fail("walked again"))
+    staged = pipeline.staged_linkedin()
     with runstate.PipelineRun(wait=True):
-        result = pipeline.merge_linkedin(kept)
-    assert result["new_vacancies"] == 1 and not pipeline.linkedin_staged_path().exists()
-
-
-def test_a_failed_linkedin_fetch_records_the_failure_without_loading_the_base(isolated_data_dir, monkeypatch):
-    monkeypatch.setattr(pipeline, "FETCHERS", {"linkedin": lambda **_: ([], "errors: C#/UK: HTTPError")})
-    monkeypatch.setattr(pipeline, "load_sources_config", lambda: [{"name": "linkedin"}])
-    common.save_json_atomic(common.STATE_PATH, {"sources": {}, "linkedin_covered_to": "2026-10-15T06:00:00+00:00"})
-    monkeypatch.setattr(kb, "load_vacancies", lambda: pytest.fail("the base was loaded for nothing"))
-
-    result = pipeline.merge_linkedin(pipeline.fetch_linkedin_apart())
+        result = pipeline.finish_linkedin(staged)
+    assert result["new_vacancies"] == 2 and not pipeline.linkedin_pending_path().exists()
+    assert result["collected"].startswith("LinkedIn: no walk")
     state = common.load_json(common.STATE_PATH, default={})
-    assert state["sources"]["linkedin"]["consecutive_failures"] == 1
-    assert state["linkedin_covered_to"] == "2026-10-15T06:00:00+00:00", "the next run asks for those days again"
-    assert "the fetch failed" in result["collected"]
-    assert not pipeline.linkedin_staged_path().exists()
+    assert set(state["linkedin_pairs"]) == {".NET @ United Kingdom", ".NET @ Germany"}, \
+        "each pair covered to its own read's start, merged late"
 
 
-def test_an_identity_without_linkedin_has_nothing_to_fetch_apart(isolated_data_dir, monkeypatch):
-    monkeypatch.setattr(pipeline, "FETCHERS", {"linkedin": lambda **_: pytest.fail("fetched")})
+def test_a_failed_pair_is_not_covered_and_goes_first_next_time(isolated_data_dir, monkeypatch):
+    import fetch_linkedin
+    import runstate
+
+    walks = []
+    monkeypatch.setattr(fetch_linkedin, "walk_pairs", _walk_of({"United Kingdom": None, "Germany": [2]}, walks))
+    monkeypatch.setattr(pipeline, "load_sources_config", lambda: _PAIRS_CONFIG)
+    _quiet_top(monkeypatch)
+    common.save_json_atomic(common.STATE_PATH, {"sources": {}, "linkedin_covered_to": "2026-10-15T06:00:00+00:00"})
+
+    walked = pipeline.walk_linkedin()
+    with runstate.PipelineRun(wait=True):
+        result = pipeline.finish_linkedin(walked)
+    state = common.load_json(common.STATE_PATH, default={})
+    assert set(state["linkedin_pairs"]) == {".NET @ Germany"}
+    assert "1 covered; the others are asked for their days again" in result["collected"]
+
+    walks.clear()
+    pipeline.walk_linkedin()
+    assert [location for _k, location, _d in walks[0]] == ["United Kingdom", "Germany"], \
+        "the pair left on the older coverage is read first"
+    assert walks[0][0][2] == pipeline.LINKEDIN_FULL_DAYS
+
+
+def test_a_pair_merged_after_the_runs_pages_are_spent_reads_none(isolated_data_dir, monkeypatch):
+    """To enrich_descriptions a limit of 0 is no limit."""
+    import runstate
+
+    monkeypatch.setattr(pipeline, "load_sources_config", lambda: _PAIRS_CONFIG)
+    seen = _quiet_top(monkeypatch)
+    entry = {"pairs": [[".NET", "Germany"]], "covered_to": "2026-12-07T01:00:00+00:00", "days": 1,
+             "errors": [], "records": [_linkedin_card(1)]}
+    with runstate.PipelineRun():
+        counts = pipeline.merge_linkedin_pairs([entry], pipeline.PairBudget(1, head=0, wanted=0), {})
+    assert "described" not in seen and counts["new"] == 1 and counts["covered"] == 1
+
+
+def test_an_identity_without_linkedin_has_nothing_to_walk(isolated_data_dir, monkeypatch):
+    import fetch_linkedin
+
+    monkeypatch.setattr(fetch_linkedin, "walk_pairs", lambda *_a, **_k: pytest.fail("walked"))
     monkeypatch.setattr(pipeline, "load_sources_config", lambda: [{"name": "linkedin", "enabled": False}])
-    assert pipeline.fetch_linkedin_apart() is None
+    assert pipeline.walk_linkedin() is None
+
+
+def test_what_an_older_run_kept_is_merged_and_its_pairs_covered(isolated_data_dir, monkeypatch):
+    """Tasks 0135 and 0149: a run before task 0153 kept its walk (cut short)
+    or its fetch (not merged); the first pair-by-pair run merges them."""
+    from datetime import datetime, timedelta, timezone
+
+    import fetch_linkedin
+
+    walks = []
+    monkeypatch.setattr(fetch_linkedin, "walk_pairs", _walk_of({"United Kingdom": [], "Germany": []}, walks))
+    monkeypatch.setattr(pipeline, "load_sources_config", lambda: _PAIRS_CONFIG)
+    _quiet_top(monkeypatch)
+    first = (datetime.now(timezone.utc) - timedelta(days=2)).isoformat()
+    walk = pipeline.linkedin_walk_path()
+    walk.parent.mkdir(parents=True, exist_ok=True)
+    walk.write_text(json.dumps({"version": fetch_linkedin.CHECKPOINT_VERSION, "saved_at": first,
+                                "run": {"started_at": first, "covered_before": None},
+                                "pairs_done": [[".NET", "United Kingdom"]], "read": [],
+                                "walk": {"records": [_linkedin_card(1)], "errors": []}}), encoding="utf-8")
+    common.save_json_atomic(pipeline.linkedin_staged_path(), {"started_at": first, "records": [_linkedin_card(3)]})
+
+    pipeline.walk_linkedin()
+    assert len(kb.load_vacancies()) == 2, "both kept files merged, nothing read again"
+    assert not walk.exists() and not pipeline.linkedin_staged_path().exists()
+    state = common.load_json(common.STATE_PATH, default={})
+    assert state["linkedin_pairs"][".NET @ United Kingdom"]["covered_to"] != first, \
+        "covered to its own read in this run"
+    assert [location for _k, location, _d in walks[0]] == ["United Kingdom", "Germany"]
+
+    walks.clear()
+    walk.write_text(json.dumps({"version": fetch_linkedin.CHECKPOINT_VERSION, "saved_at": first,
+                                "run": {"started_at": first}, "pairs_done": [[".NET", "Germany"]],
+                                "walk": {"records": [], "errors": []}}), encoding="utf-8")
+    common.save_json_atomic(common.STATE_PATH, {"sources": {}})
+    pipeline.walk_linkedin()
+    assert [location for _k, location, _d in walks[0]] == ["United Kingdom", "Germany"], \
+        "adopted after the order was taken: the kept pair's coverage counts from the next run"
+    state = common.load_json(common.STATE_PATH, default={})
+    assert set(state["linkedin_pairs"]) == {".NET @ United Kingdom", ".NET @ Germany"}
 
 
 def test_the_rest_run_fetches_nothing(isolated_data_dir, monkeypatch):
@@ -729,50 +851,6 @@ def test_the_top_run_says_whether_the_template_moved_ahead(isolated_data_dir, mo
     assert pipeline.check_template() == "no updates"
     monkeypatch.setattr(templates, "update_available", lambda prefix: 1 / 0)
     assert pipeline.check_template().startswith("not checked")
-
-
-def test_an_interrupted_linkedin_walk_goes_on_with_the_start_of_the_run_it_continues(
-        isolated_data_dir, monkeypatch):
-    """Task 0149: the walk is kept while it goes; a run started again goes
-    on from it, and the coverage is noted from the first run's start, so the
-    days of the pairs read before are not taken for covered up to now."""
-    from datetime import datetime, timedelta, timezone
-
-    import fetch_linkedin
-
-    asked = {}
-
-    def linkedin(**params):
-        asked.clear()
-        asked.update(params)
-        return [_linkedin_card(1)], answers.pop(0)
-
-    answers = ["CRASHED: OSError: the disk", "queries 1, pages 1", "queries 1, pages 1"]
-    monkeypatch.setattr(pipeline, "FETCHERS", {"linkedin": linkedin})
-    monkeypatch.setattr(pipeline, "load_sources_config",
-                        lambda: [{"name": "linkedin", "params": {"keywords": [".NET"]}}])
-    walk = pipeline.linkedin_walk_path()
-    walk.parent.mkdir(parents=True, exist_ok=True)
-    first = (datetime.now(timezone.utc) - timedelta(days=2)).isoformat()
-    walk.write_text(json.dumps({"version": fetch_linkedin.CHECKPOINT_VERSION, "saved_at": first,
-                                "run": {"started_at": first, "covered_before": "2026-11-27T01:00:00+00:00"},
-                                "plan": {}, "pairs_done": [], "read": [], "walk": {}}), encoding="utf-8")
-
-    staged = pipeline.fetch_linkedin_apart()
-    assert asked["checkpoint_to"] == walk
-    assert asked["checkpoint_run"] == {"started_at": first, "covered_before": "2026-11-27T01:00:00+00:00"}
-    assert (staged["started_at"], staged["covered_before"]) == (first, "2026-11-27T01:00:00+00:00")
-    assert walk.exists(), "a crashed fetch keeps its walk for the next run"
-
-    staged = pipeline.fetch_linkedin_apart()
-    assert staged["started_at"] == first
-    assert not walk.exists(), "the fetch ended: its walk is in the staged file now"
-
-    old = (datetime.now(timezone.utc) - timedelta(days=pipeline.LINKEDIN_FULL_DAYS + 1)).isoformat()
-    walk.write_text(json.dumps({"version": fetch_linkedin.CHECKPOINT_VERSION, "saved_at": old,
-                                "run": {"started_at": old, "covered_before": None}}), encoding="utf-8")
-    staged = pipeline.fetch_linkedin_apart()
-    assert staged["started_at"] != old and asked["checkpoint_run"]["started_at"] == staged["started_at"]
 
 
 def test_a_long_stage_saves_what_it_changed_as_it_goes(monkeypatch):

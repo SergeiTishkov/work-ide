@@ -58,6 +58,16 @@ def test_vacancies_round_trip_unchanged(isolated_data_dir):
     assert kb.load_vacancies() == vacancies
 
 
+def test_some_vacancies_are_loaded_by_their_ids_with_their_verdicts(isolated_data_dir):
+    """Task 0153: a LinkedIn pair's merge loads its own vacancies only."""
+    kb.save_vacancies({vid: _vacancy(vid) for vid in ("a1", "b2", "c3")})
+    _set_feedback("b2", "rejected", "on-site")
+    some = kb.load_vacancies({"b2", "c3", "zz"})
+    assert set(some) == {"b2", "c3"}
+    assert some == {vid: v for vid, v in kb.load_vacancies().items() if vid in ("b2", "c3")}
+    assert kb.load_vacancies(set()) == {}
+
+
 def test_the_vacancy_is_stored_once_and_the_verdict_per_identity(isolated_data_dir):
     kb.save_vacancies({"a1": _vacancy("a1", _company_reputation={"overall_rating": 4})})
     with db.session() as conn:

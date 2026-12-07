@@ -1,7 +1,7 @@
 # 0153 LinkedIn's vacancies reach the app pair by pair, during the walk
 
 Source: the owner, 2026-12-07
-Scope: tools, docs
+Scope: tools, app, docs
 
 ## Business
 A LinkedIn run walks 189 (keyword, country) pairs and takes 8-20 hours
@@ -43,9 +43,21 @@ only its own vacancies.
   selection), without reading descriptions again.
 
 ## Items
-- TO DO - Coverage per pair, the window per pair, the walk ordered by coverage
-- TO DO - The pair's merge on its own vacancies: load, score, read pages, save, list, queue the AI, move its coverage
-- TO DO - Pending pairs when the base is busy; merged at the next free moment and at the end
-- TO DO - The end of the walk: the whole-base steps, no second description read
-- TO DO - The walk checkpoint (task 0149) replaced by the coverage per pair
-- TO DO - Tests; docs/sources/linkedin.md and docs/ARCHITECTURE.md
+- DONE - Coverage per pair, the window per pair, the walk ordered by coverage
+- DONE - The pair's merge on its own vacancies: load, score, read pages, save, list, queue the AI, move its coverage
+- DONE - Pending pairs when the base is busy; merged at the next free moment and at the end
+- DONE - The end of the walk: the whole-base steps, no second description read
+- DONE - The walk checkpoint (task 0149) replaced by the coverage per pair
+- DONE - Tests; docs/sources/linkedin.md and docs/ARCHITECTURE.md
+
+## Notes
+- A pair without a coverage of its own falls back to `linkedin_covered_to`
+  (not only while no pair has one): otherwise the first pair merged would
+  put every other pair on the full window and at the head of the walk.
+- `enrich_descriptions` takes a limit of 0 for no limit, so a pair's merge
+  chooses its pages itself and reads none once the run's budget is spent.
+- The full cycle (`pipeline.py` with no flag) still reads LinkedIn inline
+  and moves `linkedin_covered_to` only.
+- Not checked on the real walk: task #352 (started before this change)
+  holds LinkedIn until it ends; the next LinkedIn run is the first one pair
+  by pair.
