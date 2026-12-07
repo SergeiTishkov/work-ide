@@ -61,3 +61,5 @@ only its own vacancies.
 - Not checked on the real walk: task #352 (started before this change)
   holds LinkedIn until it ends; the next LinkedIn run is the first one pair
   by pair.
+- The page budget is shared out by pairs, not by pending entries: an entry
+  adopted from an older run's walk holds many pairs (126 on 2026-12-07).

@@ -1155,7 +1155,9 @@ def merge_linkedin_pairs(entries: List[dict], budget: PairBudget, totals: dict) 
     counts = fetch_sources(linkedin or [{"name": "linkedin"}], vacancies, state, criteria, profile,
                            prefetched={"linkedin": (records, "; ".join(errors) or None)})
     rescore_all(vacancies, criteria, profile, companies)
-    head, wanted = budget.share(len(entries))
+    # an entry an older run kept holds many pairs: its share is theirs
+    weight = sum(max(len(entry.get("pairs") or []), 1) for entry in entries)
+    head, wanted = budget.share(weight)
     need_types = bool(criteria.get("engagement_fit"))
     # The pages are chosen here: to enrich_descriptions a limit of 0 is no
     # limit, and a spent budget must read none.
@@ -1168,7 +1170,7 @@ def merge_linkedin_pairs(entries: List[dict], budget: PairBudget, totals: dict) 
                 if chosen else {"considered": 0, "unread_stack": 0})
     except Exception as exc:  # noqa: BLE001 — a description must not stop the walk
         read = {"error": f"{type(exc).__name__}: {exc}"}
-    budget.spend(len(entries), read)
+    budget.spend(weight, read)
     if read.get("considered"):
         rescore_all(vacancies, criteria, profile, companies)
     kb.save_vacancies(vacancies)
