@@ -1,6 +1,7 @@
-# 0162 LinkedIn's 429: measured, its rule worked out, the waits set from it
+# 0163 LinkedIn's 429: measured, its rule worked out, the waits set from it
 
 Source: the owner, 2026-12-07
+Note: first filed as 0162 (commit 7d11e35), a number another task took first
 Scope: tools, docs
 
 ## Business
@@ -47,10 +48,39 @@ Known now:
   read one by one, 2.5 s apart, while LinkedIn task #296 ran: 25 got 429.
 - Task 0144: descriptions read at 01:39 at night got 429. The same pages
   read at midday were read in full.
-- The fetcher and the `.http` file send the same User-Agent
-  (`WorkIdeJobResearchBot/1.0`).
+- The `.http` file sends the fetcher's User-Agent without the identity's
+  contact (`WorkIdeJobResearchBot/1.0`).
 - The limit is per address. Search and vacancy pages share it. So does any
   other LinkedIn request from the machine, a running walk included.
+
+### From the data at hand (step 1, 2026-12-07)
+24 query-stats files (2026-10-20 to 2026-12-07, sharp), split at
+2026-11-14; hours are local (UTC+4), taken from the run's start plus the
+seconds of the queries before.
+
+| | up to 2026-11-13 | 2026-11-20 on |
+|---|---|---|
+| Pages / 429s | 83 987 / 2 814 | 16 302 / 5 676 |
+| 429 per page | 0.03 | 0.35 |
+| .NET, C# keywords | 0.05 | 0.39 |
+| forward deployed, AI engineer | 0.02 | 0.24 |
+| Hours 01-02 | 0.01 | 0.15-0.18 |
+| Hours 12-19 | 0.04-0.14 | 0.41-0.56 |
+| Hours 22-00 | 0.01-0.02 | 0.60-0.75 |
+| Top pairs / narrower queries | 0.03 / 0.03 | 0.35 / 0.35 |
+
+- Countries differ little (0.26-0.48 in the later period); the keyword
+  and the hour differ more. The keyword's figure mixes in the hour: the
+  walk reads keywords in a fixed order.
+- The walk of 2026-12-07 (#356, 583 requests, 16:20-20:00 UTC): 11-13
+  429s in every 10 minutes whatever the number of requests in them
+  (19-37). Between two 429s a median of one page went through (mean
+  1.37, at most 12). The try after a 30 s wait went through 175 times of
+  204, after 60 s 23 of 30, after 120 s 4 of 7. The first try after a
+  page that went through met a 429 in 205 of 340.
+- So the walk's pace is its own cycle: a 429, 30 s, one page, the next
+  request meets a 429. Whether a shorter wait goes through as often is
+  what the probe measures first.
 
 ## Implementation
 In outline:
@@ -81,6 +111,7 @@ In outline:
    the waits.
 
 ## Items
-- TO DO - The 429 by keyword, country, depth, hour, from the data at hand
-- TO DO - The probe; its numbers here
+- DONE - The 429 by keyword, country, hour, from the data at hand (above; depth is not in the stats)
+- DONE - `tools/linkedin_probe.py`: strategies in blocks, each request a JSON line, a summary per strategy; tests
+- TO DO - Run the probe; its numbers here
 - TO DO - With the owner: the waits and the walk's order, from the numbers
