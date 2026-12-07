@@ -225,9 +225,14 @@ def pair_covered_to(state: dict, keyword: str, location: str):
     """Until when the pair's postings were read. A pair without a coverage
     of its own (read last by a run before task 0153, or never) has the
     single coverage of the whole LinkedIn run, when there is one: a pair
-    added since is asked for the full window once that is a week old."""
+    added since is asked for the full window once that is a week old. Not
+    `sources.linkedin.last_success`, linkedin_covered_to's own fallback:
+    every pair's merge moves it to now, and the pairs not read yet would
+    pass for read."""
     own = ((state.get(LINKEDIN_PAIRS) or {}).get(pair_key(keyword, location)) or {}).get("covered_to")
-    return own or linkedin_covered_to(state)
+    if own:
+        return own
+    return linkedin_covered_to(state) if LINKEDIN_PAIRS not in state else state.get("linkedin_covered_to")
 
 
 def pair_window(state: dict, keyword: str, location: str, base_holds_linkedin: bool,
@@ -1239,30 +1244,30 @@ def walk_linkedin(log_path: Optional[Path] = None) -> Optional[dict]:
     params = fetch_params(linkedin[0])
     keywords, locations = fetch_linkedin.plan_pairs(params.get("keywords"), params.get("locations"),
                                                     params.get("skip_locations"))
-    state = common.load_json(common.STATE_PATH, default={})
-    pairs = linkedin_pairs_in_order(state, keywords, locations, db.any_from_source("linkedin"))
-    budget, totals = PairBudget(len(pairs)), {}
+    budget, totals, failed = PairBudget(len(keywords) * len(locations)), {}, []
+
+    def merge_now() -> None:
+        # A failed merge leaves the pairs pending and the walk going: the
+        # merge at the end tries again and says why it fails.
+        if failed:
+            return
+        try:
+            merge_pending(budget, totals, log_path)
+        except Exception as exc:  # noqa: BLE001
+            failed.append(exc)
+            progress.log(f"   the merge of the read pairs failed ({type(exc).__name__}: "
+                         f"{exc}); they wait for the end of the walk")
+
     with runstate.LinkedInFetch():
+        # What an earlier run read is merged, and its pairs covered, before
+        # the order is taken: the pairs it read go after the others.
         adopt_older_linkedin_files()
+        merge_now()
+        state = common.load_json(common.STATE_PATH, default={})
+        pairs = linkedin_pairs_in_order(state, keywords, locations, db.any_from_source("linkedin"))
         days = sorted({d for _k, _l, d in pairs})
         with progress.stage(f"fetch LinkedIn ({len(pairs)} pairs, each for the days since its own "
                             f"collection: {days[0] if days else 0}-{days[-1] if days else 0})") as st:
-            failed = []
-
-            def merge_now() -> None:
-                # A failed merge leaves the pairs pending and the walk going:
-                # the merge at the end tries again and says why it fails.
-                if failed:
-                    return
-                try:
-                    merge_pending(budget, totals, log_path)
-                except Exception as exc:  # noqa: BLE001
-                    failed.append(exc)
-                    progress.log(f"   the merge of the read pairs failed ({type(exc).__name__}: "
-                                 f"{exc}); they wait for the end of the walk")
-
-            merge_now()
-
             def on_pair(keyword, location, records, info):
                 entries = load_pending()
                 entries.append({"pairs": [[keyword, location]], "covered_to": info["started_at"],

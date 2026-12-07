@@ -635,7 +635,9 @@ def test_what_an_older_run_kept_is_merged_and_its_pairs_covered(isolated_data_di
     state = common.load_json(common.STATE_PATH, default={})
     assert state["linkedin_pairs"][".NET @ United Kingdom"]["covered_to"] != first, \
         "covered to its own read in this run"
-    assert [location for _k, location, _d in walks[0]] == ["United Kingdom", "Germany"]
+    assert [(location, days) for _k, location, days in walks[0]] == \
+        [("Germany", pipeline.LINKEDIN_FULL_DAYS), ("United Kingdom", 3)], \
+        "merged before the order is taken: the pair the kept walk read goes last, for the days since"
 
     walks.clear()
     walk.write_text(json.dumps({"version": fetch_linkedin.CHECKPOINT_VERSION, "saved_at": first,
@@ -643,8 +645,9 @@ def test_what_an_older_run_kept_is_merged_and_its_pairs_covered(isolated_data_di
                                 "walk": {"records": [], "errors": []}}), encoding="utf-8")
     common.save_json_atomic(common.STATE_PATH, {"sources": {}})
     pipeline.walk_linkedin()
-    assert [location for _k, location, _d in walks[0]] == ["United Kingdom", "Germany"], \
-        "adopted after the order was taken: the kept pair's coverage counts from the next run"
+    assert [(location, days) for _k, location, days in walks[0]] == \
+        [("United Kingdom", pipeline.LINKEDIN_FULL_DAYS), ("Germany", 3)], \
+        "a pair never read is not taken for read by the merges' last success"
     state = common.load_json(common.STATE_PATH, default={})
     assert set(state["linkedin_pairs"]) == {".NET @ United Kingdom", ".NET @ Germany"}
 

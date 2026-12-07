@@ -63,3 +63,9 @@ only its own vacancies.
   by pair.
 - The page budget is shared out by pairs, not by pending entries: an entry
   adopted from an older run's walk holds many pairs (126 on 2026-12-07).
+- The run merges what an older run kept before it takes the order of the
+  pairs (the first run, #353 on 2026-12-07, took the order first and set out
+  to read again the 126 pairs it had just merged).
+- A pair without its own coverage does not fall back to
+  `sources.linkedin.last_success` once any pair has one: each pair's merge
+  moves it to now, so the pairs not read yet passed for read.
