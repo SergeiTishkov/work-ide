@@ -72,8 +72,9 @@ list that goes on after it (10 holes in 100 pages of one deep walk). One empty
 page is stepped over; two in a row end the list.
 
 **429 and dropped connections.** Waited out step by step: 30, 60, then 120
-seconds (`RATE_LIMIT_BACKOFF`), a new try after each; the page is given up,
-with the rest of its query, when the last try fails too. Counted in the
+seconds (`RATE_LIMIT_BACKOFF`), a new try after each; the page is put off,
+with the rest of its query, when the last try fails too (below, "A query
+given up"). Counted in the
 progress line, and each wait is said before it starts, on the walk's count
 ("linkedin pages (estimated): 41/3 020 (1%) - 429 on C# developer /
 Germany, page 2: waiting 60 s, then try 3 of 4; 41 in this walk"; task
@@ -115,6 +116,25 @@ the pages against the estimate, the requests by status and the share of
 empty or with cards none of which parsed, the vacancies found and merged.
 In the app the step's bar is the stage's own count, its first: the counts
 of a pair's merge inside the fetch show as the step's detail.
+
+**A query given up** (task 0159). A page that failed all four tries
+stops its query; what the pair read up to there is handed over and merged,
+and the pair is not covered. Since 2026-12-07 the walk also comes back to
+such a pair after the other pairs, up to `DEFER_ROUNDS` (2) times. The
+given-up queries go on from the page they stopped at, and the queries that
+ended are not read again. A pair read through then is covered from its first
+read's start. One still failing is left to the next run (`pair_given_up` in
+the event log). Five walks before this change gave up 0-6 queries each out of
+163-559, under 360-1 845 429s. The 429 is per address, so reading another
+pair in the meantime does not take the limit off. It only moves the wait to
+the end of the walk.
+
+**A stop in the middle of a pair** (task 0159). The walk hands over what a
+pair read every `CHECKPOINT_PAGES` (10) of its pages. The run keeps it in
+the pending pairs as a part (`partial`), which covers nothing, and the pair's
+end takes its place. A run stopped mid-pair leaves the part to be merged by
+the next run, and the pair, uncovered, goes first. Before, a stop in a pair
+of 116 pages kept none of them.
 
 **Which searches found a vacancy.** "Nothing new" hides a pair whose
 vacancies another pair found first. Each vacancy carries `found_by`, every

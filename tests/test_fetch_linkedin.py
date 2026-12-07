@@ -510,6 +510,68 @@ def test_an_event_log_that_cannot_be_written_does_not_stop_the_walk(monkeypatch,
     assert events.broken
 
 
+def _stuck_on(location, start, tries, fake):
+    """A page source answering 429 to `tries` requests for one page."""
+    import requests
+
+    asked = []
+
+    def stuck(keyword, where, at, *rest):
+        asked.append((where, at))
+        if where == location and at == start and sum(1 for a in asked if a == (location, start)) <= tries:
+            response = requests.Response()
+            response.status_code = 429
+            raise requests.HTTPError(response=response)
+        return fake(keyword, where, at, *rest)
+    return stuck, asked
+
+
+def test_a_query_given_up_goes_on_from_its_page_at_the_end_of_the_walk(monkeypatch):
+    """Task 0159 (the owner, 2026-12-07): a page that failed every try put
+    off, not lost: its pair is read again after the others, from that page."""
+    tries = len(fetch_linkedin.RATE_LIMIT_BACKOFF) + 1
+    fake, _ = _pages(35)
+    stuck, asked = _stuck_on("UK", 20, tries, fake)
+    _sleeps(monkeypatch, stuck)
+    got = []
+    fetch_linkedin.walk_pairs([("C#", "UK", 3), ("C#", "DE", 3)],
+                              lambda k, l, records, info: got.append((l, len(records), info)),
+                              split_at_ceiling=False)
+    assert [(l, n, info["failed"]) for l, n, info in got] == [("UK", 20, True), ("DE", 35, False),
+                                                              ("UK", 15, False)]
+    assert got[2][2]["started_at"] == got[0][2]["started_at"], "covered from its first read"
+    uk = [at for where, at in asked if where == "UK"]
+    assert uk[:2] == [0, 10] and uk[2:2 + tries] == [20] * tries
+    assert uk[2 + tries:] == [20, 30, 40], "after the others, from the page it stopped at, not page 1"
+    assert [where for where, _ in asked].index("DE") < len(asked) - 3
+
+
+def test_a_pair_still_failing_after_the_rounds_is_given_up_and_said(monkeypatch, tmp_path):
+    import json
+
+    tries = len(fetch_linkedin.RATE_LIMIT_BACKOFF) + 1
+    fake, _ = _pages(35)
+    stuck, _ = _stuck_on("UK", 20, tries * (fetch_linkedin.DEFER_ROUNDS + 1), fake)
+    _sleeps(monkeypatch, stuck)
+    events = fetch_linkedin.EventLog(tmp_path / "events.jsonl")
+    got = []
+    fetch_linkedin.walk_pairs([("C#", "UK", 3)], lambda k, l, records, info: got.append(info["failed"]),
+                              split_at_ceiling=False, events=events)
+    assert got == [True] * (fetch_linkedin.DEFER_ROUNDS + 1)
+    kinds = [json.loads(line)["kind"] for line in events.path.read_text(encoding="utf-8").splitlines()]
+    assert kinds.count("query_resumed") == fetch_linkedin.DEFER_ROUNDS and "pair_given_up" in kinds
+
+
+def test_a_pair_hands_over_what_it_read_every_ten_pages(monkeypatch):
+    """Task 0159: a run stopped in a pair of 116 pages kept none of them."""
+    fake, _ = _pages(250)
+    _sleeps(monkeypatch, fake)
+    parts = []
+    fetch_linkedin.walk_pairs([("C#", "UK", 3)], lambda *_: None, split_at_ceiling=False,
+                              on_part=lambda k, l, records: parts.append(len(records)))
+    assert parts[:2] == [100, 200]
+
+
 def test_the_estimate_is_what_each_pair_read_before_in_proportion_to_its_days(tmp_path):
     import json
 

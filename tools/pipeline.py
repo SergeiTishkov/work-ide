@@ -1291,8 +1291,20 @@ def walk_linkedin(log_path: Optional[Path] = None) -> Optional[dict]:
         days = sorted({d for _k, _l, d in pairs})
         with progress.stage(f"fetch LinkedIn ({len(pairs)} pairs, each for the days since its own "
                             f"collection: {days[0] if days else 0}-{days[-1] if days else 0})") as st:
+            def own_parts(entries, keyword, location):
+                return [e for e in entries
+                        if not (e.get("partial") and e.get("pairs") == [[keyword, location]])]
+
+            def on_part(keyword, location, records):
+                # What a pair read so far, kept for a run stopped mid-pair;
+                # covers nothing, and on_pair takes its place (task 0159).
+                entries = own_parts(load_pending(), keyword, location)
+                entries.append({"pairs": [[keyword, location]], "partial": True, "covered_to": None,
+                                "errors": [], "records": records})
+                save_pending(entries)
+
             def on_pair(keyword, location, records, info):
-                entries = load_pending()
+                entries = own_parts(load_pending(), keyword, location)
                 entries.append({"pairs": [[keyword, location]], "covered_to": info["started_at"],
                                 "days": info["days"], "errors": info["errors"], "records": records})
                 save_pending(entries)
@@ -1304,7 +1316,7 @@ def walk_linkedin(log_path: Optional[Path] = None) -> Optional[dict]:
                 query_stats_to=fetch_linkedin.query_stats_path(),
                 expected_pages=fetch_linkedin.estimate_pages(
                     pairs, fetch_linkedin.pages_read_before(common.DATA_DIR / "runs")),
-                events=events)
+                events=events, on_part=on_part)
             st.note = (f"{progress.number(totals.get('new', 0))} new, "
                        f"{totals.get('covered', 0)} of {len(pairs)} pairs covered")
     return {"pairs": len(pairs), "days": days, "note": note, "budget": budget, "totals": totals}

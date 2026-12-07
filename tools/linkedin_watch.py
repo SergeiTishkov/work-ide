@@ -71,11 +71,18 @@ def summary(events: List[dict], minutes: int = 30, now: Optional[datetime] = Non
     pages = [e for e in events if e["kind"] == "page"]
     read = [e for e in pages if e.get("cards")]
     merges = [e for e in events if e["kind"] == "merge"]
+    # a pair with a query given up is read again at the end of the walk
+    # (task 0159): its last read is what it came to
+    last_read = {e.get("number"): e for e in pairs_ended}
+    given_up = [e for e in events if e["kind"] == "pair_given_up"]
     current = None
-    if pairs_started and (not pairs_ended or pairs_started[-1].get("number") != pairs_ended[-1].get("number")):
-        pair = pairs_started[-1]
+    started_at = max((i for i, e in enumerate(events) if e["kind"] == "pair_start"), default=-1)
+    ended_at = max((i for i, e in enumerate(events) if e["kind"] == "pair_end"), default=-1)
+    if started_at > ended_at:
+        pair = events[started_at]
         own = [e for e in read if _when(e) and _when(pair) and _when(e) >= _when(pair)]
-        current = {"number": pair.get("number"), "keyword": pair.get("keyword"),
+        current = {"number": pair.get("number"), "round": pair.get("round") or 0,
+                   "keyword": pair.get("keyword"),
                    "location": pair.get("location"), "days": pair.get("days"),
                    "pages": len(own), "pages_estimated": pair.get("pages_estimated"),
                    "since": pair.get("t")}
@@ -92,8 +99,10 @@ def summary(events: List[dict], minutes: int = 30, now: Optional[datetime] = Non
         "ended": bool(ended), "note": ended.get("note") if ended else None,
         "running_for": str(now - first).split(".")[0] if first and not ended else None,
         "quiet_for": str(now - last).split(".")[0] if last and not ended else None,
-        "pairs": {"total": start.get("pairs"), "done": len(pairs_ended),
-                  "failed": sum(1 for e in pairs_ended if e.get("failed"))},
+        "pairs": {"total": start.get("pairs"), "done": len(last_read),
+                  "failed": sum(1 for e in last_read.values() if e.get("failed")),
+                  "to_read_again": sum(1 for e in last_read.values() if e.get("deferred")) - len(given_up),
+                  "given_up": len(given_up)},
         "current_pair": current,
         "progress": {"counted": counted, "estimated": estimated,
                      "percent": int(100 * counted / estimated) if estimated else None},
@@ -102,6 +111,7 @@ def summary(events: List[dict], minutes: int = 30, now: Optional[datetime] = Non
                   "cards": sum(e.get("cards") or 0 for e in read),
                   "parsed": sum(e.get("parsed") or 0 for e in read)},
         "queries_failed": sum(1 for e in events if e["kind"] == "query_failed"),
+        "queries_resumed": sum(1 for e in events if e["kind"] == "query_resumed"),
         "vacancies_found": sum(e.get("new") or 0 for e in read),
         "requests": _requests(events),
         f"last_{minutes}_minutes": {"requests": _requests(recent),
@@ -125,10 +135,11 @@ def render(path: Path, s: dict, minutes: int) -> str:
              f"  started {s['started']}, last event {s['last_event']}"
              + (" - ended" if s["ended"] else f" (quiet {s['quiet_for']}, running {s['running_for']})"),
              f"  progress: {p['counted']}/{p['estimated']} estimated pages ({p['percent']}%)",
-             f"  pairs: {s['pairs']['done']} of {s['pairs']['total']} done, {s['pairs']['failed']} failed"]
+             f"  pairs: {s['pairs']['done']} of {s['pairs']['total']} done, {s['pairs']['failed']} failed "
+             f"({s['pairs']['to_read_again']} to be read again at the end, {s['pairs']['given_up']} given up)"]
     c = s["current_pair"]
     if c:
-        lines.append(f"  now: pair {c['number']}: {c['keyword']} / {c['location']}, the last {c['days']} days, "
+        lines.append(f"  now: pair {c['number']}{' again' if c['round'] else ''}: {c['keyword']} / {c['location']}, the last {c['days']} days, "
                      f"page {c['pages']} of ~{c['pages_estimated']}, since {c['since']}")
     lines += [
         f"  requests: {r['total']} - 200: {r['ok']}, 429: {r['rate_limited']} ({_share(r['share_429'])}), "
@@ -137,7 +148,8 @@ def render(path: Path, s: dict, minutes: int) -> str:
         f"  last {minutes} min: {rr['total']} requests, 200: {rr['ok']}, 429: {rr['rate_limited']} "
         f"({_share(rr['share_429'])}), {s[f'last_{minutes}_minutes']['pages_read']} pages read",
         f"  pages: {pg['read']} read, {pg['empty']} empty, {pg['unparsed']} with cards none of which parsed; "
-        f"cards {pg['cards']}, parsed {pg['parsed']}; queries given up: {s['queries_failed']}",
+        f"cards {pg['cards']}, parsed {pg['parsed']}; queries given up: {s['queries_failed']}, "
+        f"gone on from their page: {s['queries_resumed']}",
         f"  vacancies found: {s['vacancies_found']}; merges: {m['count']} ({m['new']} new, {m['updated']} updated, "
         f"{m['covered']} pairs covered), base busy {m['busy']}, failed {m['failed']}",
     ]

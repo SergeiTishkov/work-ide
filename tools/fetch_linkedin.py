@@ -526,6 +526,15 @@ class _Walk:
         self.pair_budget: Optional[int] = None
         self.pair_pages = 0
         self.pair_said = ""
+        # A query given up (its page failed every try) is kept to go on
+        # from the page it stopped at, when walk_pairs comes back to its
+        # pair at the end of the walk; `finished` holds what the pair's
+        # queries that did end returned, so they are not read again
+        # (task 0159). Both are of the pair being read.
+        self.resume: dict = {}
+        self.finished: dict = {}
+        # Told of every CHECKPOINT_PAGES pages of a pair (walk_pairs).
+        self.on_pages: Optional[Callable[[], None]] = None
         # What each query brought (query_stats), for choosing the pairs worth
         # asking: one entry per query, the narrower ones included.
         self.stats: List[dict] = []
@@ -534,6 +543,8 @@ class _Walk:
         """Reads one query page by page. True when it reached the ceiling —
         the list went on, but the guest search would not. `narrower`: one
         of split()'s queries."""
+        if (keyword, location) in self.finished:   # a pair read again (task 0159)
+            return self.finished[(keyword, location)]
         started = time.monotonic()
         before = {"pages": self.pages_read, "cards": self.cards_seen, "new": len(self.records),
                   "rate_limited": self.counts["rate_limited"], "errors": len(self.errors)}
@@ -550,11 +561,24 @@ class _Walk:
         return capped
 
     def _query(self, keyword: str, location: str, market: str) -> bool:
-        self.queries += 1
-        start = 0
-        seen_here = set()
-        holes = 0
-        for _ in range(self.max_pages):
+        key = (keyword, location)
+        if key in self.finished:
+            return self.finished[key]
+        kept = self.resume.pop(key, None)
+        if kept is None:
+            self.queries += 1
+            start, seen_here, holes, asked_pages = 0, set(), 0, 0
+        else:
+            start, seen_here, holes, asked_pages = kept["start"], kept["seen"], kept["holes"], kept["asked"]
+            self.event("query_resumed", query=keyword, location=location, page=start // 10 + 1)
+        capped = self._pages(keyword, location, market, start, seen_here, holes, asked_pages)
+        if key not in self.resume:
+            self.finished[key] = capped
+        return capped
+
+    def _pages(self, keyword: str, location: str, market: str, start: int, seen_here: set,
+               holes: int, asked_pages: int) -> bool:
+        for asked_pages in range(asked_pages, self.max_pages):
             where = {"query": keyword, "location": location, "page": start // 10 + 1}
             try:
                 page_html = _fetch_search_page(
@@ -563,6 +587,8 @@ class _Walk:
             except Exception as exc:  # noqa: BLE001
                 self.errors.append(f"{keyword}/{location}: {type(exc).__name__}")
                 self.event("query_failed", **where, error=f"{type(exc).__name__}: {exc}"[:300])
+                self.resume[(keyword, location)] = {"start": start, "seen": seen_here, "holes": holes,
+                                                    "asked": asked_pages}
                 return False
             self.pacer.passed()
             self.pacer.wait()
@@ -619,6 +645,8 @@ class _Walk:
                 self.found += 1
             self.event("page", **where, cards=len(cards), parsed=parsed, fresh=fresh_here,
                        new=self.found - found_before)
+            if self.on_pages is not None and self.pair_pages % CHECKPOINT_PAGES == 0:
+                self.on_pages()
             # Past the end of a list the guest search may repeat cards it has
             # already served. Only this query's own cards count: a page of
             # vacancies another query already found is still a page that
@@ -808,6 +836,14 @@ def fetch(keywords: Optional[List[str]] = None,
     return records, "; ".join(note_parts)
 
 
+# A pair's vacancies are handed over (walk_pairs' on_part) every this many
+# of its pages: a run stopped in the middle of a pair of 116 pages kept none
+# of them before (task 0159).
+CHECKPOINT_PAGES = 10
+# How many times the walk comes back, at its end, to the pairs with a query
+# given up (task 0159).
+DEFER_ROUNDS = 2
+
 # The pages a pair is taken to read when no walk before read it (task 0155):
 # the median of the walk of 2026-12-07 (126 pairs, 7 days, 3 021 pages).
 PAGES_PER_PAIR_GUESS = 16
@@ -828,7 +864,7 @@ def pages_read_before(runs_dir: Path, files: int = 5) -> dict:
         for q in stats.get("queries") or []:
             if not q.get("narrower"):
                 pair = (q.get("keyword"), q.get("market"))
-                found[pair] = 0
+                found.setdefault(pair, 0)   # read again at the walk's end: the same pair
             if pair is not None:
                 found[pair] += int(q.get("pages") or 0)
         for pair, pages in found.items():
@@ -857,7 +893,8 @@ def walk_pairs(pairs: List[tuple], on_pair: Callable[[str, str, List[dict], dict
                timeout: int = common.DEFAULT_TIMEOUT,
                query_stats_to: Optional[Path] = None,
                expected_pages: Optional[List[int]] = None,
-               events: Optional[EventLog] = None) -> str:
+               events: Optional[EventLog] = None,
+               on_part: Optional[Callable[[str, str, List[dict]], None]] = None) -> str:
     """The LinkedIn run's walk, pair by pair (task 0153): for each
     (keyword, country, days) in the order given, its queries are read (split
     at the ceiling, as fetch() does) for the postings of its own last `days`,
@@ -872,6 +909,14 @@ def walk_pairs(pairs: List[tuple], on_pair: Callable[[str, str, List[dict], dict
     estimate_pages; PAGES_PER_PAIR_GUESS each without it): a pair is 0.5%
     of 189, and a bar by pairs stood at 0% for hours (the owner,
     2026-12-07, task 0155: "the approximate action points over 100").
+
+    A pair with a query given up (a page that failed every try, mostly
+    429s) is handed to on_pair as failed, with what it read, and read again
+    at the end of the walk, up to DEFER_ROUNDS times: its given-up queries
+    go on from the page they stopped at, its ended ones are not read again;
+    its started_at stays the first read's (task 0159). `on_part(keyword,
+    country, records)`: the pair's vacancies so far, every CHECKPOINT_PAGES
+    pages, for a run stopped mid-pair to keep; on_pair gets them all again.
     """
     import progress
     from datetime import datetime, timezone
@@ -883,35 +928,60 @@ def walk_pairs(pairs: List[tuple], on_pair: Callable[[str, str, List[dict], dict
     walk.event("walk_start", pairs=len(pairs), pages_estimated=sum(expected))
     tick = walk.tick = progress.Progress(sum(expected), "linkedin pages (estimated)")
     stats_path = Path(query_stats_to) if query_stats_to else None
-    for number, ((keyword, location, days), budget) in enumerate(zip(pairs, expected), 1):
+    def read(number, keyword, location, days, budget, first_started=None, round_=0):
+        """One read of a pair; its given-up queries, or None."""
         walk.posted_within_days = days
         walk.records, walk.by_url = [], {}
         walk.pair_budget, walk.pair_pages = budget, 0
-        walk.pair_said = f"pair {number}/{len(pairs)}: "
+        walk.pair_said = f"pair {number}/{len(pairs)}: " + (f"again ({round_}), " if round_ else "")
+        if not round_:
+            walk.resume, walk.finished = {}, {}
         errors_before, cards_before = len(walk.errors), walk.cards_seen
         started_at = datetime.now(timezone.utc)
         walk.event("pair_start", number=number, of=len(pairs), keyword=keyword, location=location,
-                   days=days, pages_estimated=budget, counted=tick.done)
-        tick.say(f"pair {number}/{len(pairs)}: reading {keyword} / {location}, the last {days} days, "
-                 f"~{budget} pages")
+                   days=days, pages_estimated=budget, counted=tick.done, round=round_)
+        tick.say(f"{walk.pair_said}reading {keyword} / {location}, the last {days} days, "
+                 + (f"~{budget} pages" if budget else f"from the page each given-up query stopped at"))
+        walk.on_pages = ((lambda: on_part(keyword, location, list(walk.records)))
+                         if on_part is not None else None)
         walk.pair(keyword, location, split_at_ceiling)
+        walk.on_pages = None
         errors = walk.errors[errors_before:]
         # The key defence against changed markup, per pair: cards arrived and
         # not one parsed is a broken parser, not an empty market.
-        if walk.cards_seen > cards_before and not walk.records:
+        if walk.cards_seen > cards_before and not walk.records and not round_:
             walk.errors.append(f"{keyword}/{location}: the page format changed: "
                                f"{walk.cards_seen - cards_before} cards received, none could be parsed")
             errors = walk.errors[errors_before:]
         _write_stats(stats_path, walk, days)
+        left = dict(walk.resume)
         walk.event("pair_end", number=number, of=len(pairs), keyword=keyword, location=location,
                    pages=walk.pair_pages, pages_estimated=budget, vacancies=len(walk.records),
-                   failed=bool(errors), errors=errors[:5],
+                   failed=bool(errors), errors=errors[:5], deferred=len(left), round=round_,
                    seconds=round((datetime.now(timezone.utc) - started_at).total_seconds()))
         on_pair(keyword, location, walk.records,
-                {"started_at": started_at.isoformat(), "days": days, "failed": bool(errors),
-                 "errors": errors})
+                {"started_at": (first_started or started_at).isoformat(), "days": days,
+                 "failed": bool(errors), "errors": errors})
         tick.note = f"{number}/{len(pairs)} pairs, {walk.note()} - last: {keyword} / {location}"
         tick(max(0, budget - walk.pair_pages))   # the pair's estimate is spent whatever it read
+        return ({"state": (left, dict(walk.finished)), "started": first_started or started_at}
+                if left else None)
+
+    deferred = []
+    for number, ((keyword, location, days), budget) in enumerate(zip(pairs, expected), 1):
+        kept = read(number, keyword, location, days, budget)
+        if kept:
+            deferred.append((number, keyword, location, days, kept))
+    for round_ in range(1, DEFER_ROUNDS + 1):
+        again, deferred = deferred, []
+        for number, keyword, location, days, kept in again:
+            walk.resume, walk.finished = kept["state"]
+            kept = read(number, keyword, location, days, 0, kept["started"], round_)
+            if kept:
+                deferred.append((number, keyword, location, days, kept))
+    for number, keyword, location, _days, _kept in deferred:
+        walk.event("pair_given_up", number=number, keyword=keyword, location=location,
+                   rounds=DEFER_ROUNDS)
     note = (f"queries {walk.queries} ({walk.capped} at the ceiling, {walk.split_queries} narrower), "
             f"pages {walk.pages_read}, cards {walk.cards_seen}, vacancies {walk.found}")
     if walk.counts["rate_limited"]:

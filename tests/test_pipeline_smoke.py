@@ -614,6 +614,45 @@ def test_pairs_read_while_the_base_is_busy_wait_and_a_failed_merge_is_an_emergen
         "each pair covered to its own read's start, merged late"
 
 
+def test_a_run_stopped_mid_pair_keeps_what_the_pair_read(isolated_data_dir, monkeypatch):
+    """Task 0159 (the owner, 2026-12-07): a stop in a long pair lost every
+    page of it. The walk hands over what a pair read so far; the latest part
+    takes the place of the one before, the pair's end takes the place of its
+    part, and a part covers nothing."""
+    from datetime import datetime, timezone
+
+    import fetch_linkedin
+
+    class Stopped(Exception):
+        pass
+
+    def stopped_in_germany(pairs, on_pair, on_part=None, **_kwargs):
+        for keyword, location, days in pairs:
+            if location == "Germany":
+                on_part(keyword, location, [_linkedin_card(2)])
+                on_part(keyword, location, [_linkedin_card(2), _linkedin_card(3)])
+                raise Stopped()
+            on_part(keyword, location, [_linkedin_card(1)])
+            on_pair(keyword, location, [_linkedin_card(1)],
+                    {"started_at": datetime.now(timezone.utc).isoformat(), "days": days,
+                     "failed": False, "errors": []})
+
+    monkeypatch.setattr(fetch_linkedin, "walk_pairs", stopped_in_germany)
+    monkeypatch.setattr(pipeline, "load_sources_config", lambda: _PAIRS_CONFIG)
+    _quiet_top(monkeypatch)
+    with pytest.raises(Stopped):
+        pipeline.walk_linkedin()
+    [part] = pipeline.load_pending()
+    assert part["partial"] and part["pairs"] == [[".NET", "Germany"]] and len(part["records"]) == 2
+    assert len(kb.load_vacancies()) == 1, "the United Kingdom's part gave way to its end, merged"
+
+    walks = []
+    monkeypatch.setattr(fetch_linkedin, "walk_pairs", _walk_of({"United Kingdom": [], "Germany": []}, walks))
+    pipeline.walk_linkedin()
+    assert len(kb.load_vacancies()) == 3, "the next run merges the part first"
+    assert walks[0][0][1] == "Germany", "the stopped pair was not covered: it goes first"
+
+
 def test_a_failed_pair_is_not_covered_and_goes_first_next_time(isolated_data_dir, monkeypatch):
     import fetch_linkedin
     import runstate
