@@ -1284,7 +1284,9 @@ def walk_linkedin(log_path: Optional[Path] = None) -> Optional[dict]:
             note = fetch_linkedin.walk_pairs(
                 pairs, on_pair, max_pages=params.get("max_pages", fetch_linkedin.MAX_PAGES),
                 split_at_ceiling=params.get("split_at_ceiling", True),
-                query_stats_to=fetch_linkedin.query_stats_path())
+                query_stats_to=fetch_linkedin.query_stats_path(),
+                expected_pages=fetch_linkedin.estimate_pages(
+                    pairs, fetch_linkedin.pages_read_before(common.DATA_DIR / "runs")))
             st.note = (f"{progress.number(totals.get('new', 0))} new, "
                        f"{totals.get('covered', 0)} of {len(pairs)} pairs covered")
     return {"pairs": len(pairs), "days": days, "note": note, "budget": budget, "totals": totals}

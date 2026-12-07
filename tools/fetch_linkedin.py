@@ -465,9 +465,14 @@ class _Walk:
         self.errors: List[str] = []
         self.counts = {"rate_limited": 0, "dropped": 0}
         self.pacer = _Pacer()
-        # The walk's count of pairs (progress.Progress), set by the caller:
-        # the waits are said on it (task 0154).
+        # The walk's count (progress.Progress), set by the caller: the waits
+        # are said on it (task 0154). walk_pairs counts pages against an
+        # estimate (task 0155): `pair_budget` is the current pair's estimated
+        # pages, `pair_pages` the pages it has read; `pair_said` names it.
         self.tick = None
+        self.pair_budget: Optional[int] = None
+        self.pair_pages = 0
+        self.pair_said = ""
         # What each query brought (query_stats), for choosing the pairs worth
         # asking: one entry per query, the narrower ones included.
         self.stats: List[dict] = []
@@ -524,10 +529,17 @@ class _Walk:
             self.cards_seen += len(cards)
             self.pages_read += 1
             start += len(cards)
-            # A pair can take an hour under 429s: its pages say they move
-            # (task 0155), on the walk's count of pairs.
+            self.pair_pages += 1
+            # A pair can take an hour under 429s: the count moves by its
+            # pages (task 0155). A pair past its estimate says where it is
+            # without counting on.
             if self.tick is not None:
-                self.tick.pulse(f"{keyword} / {location}, page {start // 10}; {self.note()}")
+                text = (f"{self.pair_said}{keyword} / {location}, page {start // 10}; {self.note()}")
+                if self.pair_budget is not None and self.pair_pages <= self.pair_budget:
+                    self.tick.note = text
+                    self.tick()
+                else:
+                    self.tick.pulse(text)
 
             fresh_here = 0
             asked = f"{keyword} @ {location}"
@@ -736,10 +748,55 @@ def fetch(keywords: Optional[List[str]] = None,
     return records, "; ".join(note_parts)
 
 
+# The pages a pair is taken to read when no walk before read it (task 0155):
+# the median of the walk of 2026-12-07 (126 pairs, 7 days, 3 021 pages).
+PAGES_PER_PAIR_GUESS = 16
+
+
+def pages_read_before(runs_dir: Path, files: int = 5) -> dict:
+    """(keyword, country) -> (pages, days) from the newest query stats
+    (query_stats_path) that read the pair: its own query and its narrower
+    ones, which follow it in the file. For the walk's estimate."""
+    seen: dict = {}
+    for path in sorted(Path(runs_dir).glob("linkedin_queries_*.json"), reverse=True)[:files]:
+        try:
+            stats = common.load_json(path, default={}) or {}
+        except Exception:  # noqa: BLE001 - an unreadable file gives no estimate
+            continue
+        days = stats.get("posted_within_days")
+        found, pair = {}, None
+        for q in stats.get("queries") or []:
+            if not q.get("narrower"):
+                pair = (q.get("keyword"), q.get("market"))
+                found[pair] = 0
+            if pair is not None:
+                found[pair] += int(q.get("pages") or 0)
+        for pair, pages in found.items():
+            seen.setdefault(pair, (pages, days))
+    return seen
+
+
+def estimate_pages(pairs: List[tuple], before: dict) -> List[int]:
+    """The pages each (keyword, country, days) is taken to read: what it
+    read before, in proportion to its days; the median of the others, or
+    PAGES_PER_PAIR_GUESS, for one never read. At least 1. A rough count for
+    the bar (task 0155), nothing depends on it."""
+    known = sorted(pages for pages, _ in before.values())
+    fallback = known[len(known) // 2] if known else PAGES_PER_PAIR_GUESS
+    out = []
+    for keyword, location, days in pairs:
+        pages, window = before.get((keyword, location), (fallback, None))
+        if window and days and days < window:
+            pages = pages * days / window
+        out.append(max(1, round(pages)))
+    return out
+
+
 def walk_pairs(pairs: List[tuple], on_pair: Callable[[str, str, List[dict], dict], None],
                max_pages: int = MAX_PAGES, split_at_ceiling: bool = True,
                timeout: int = common.DEFAULT_TIMEOUT,
-               query_stats_to: Optional[Path] = None) -> str:
+               query_stats_to: Optional[Path] = None,
+               expected_pages: Optional[List[int]] = None) -> str:
     """The LinkedIn run's walk, pair by pair (task 0153): for each
     (keyword, country, days) in the order given, its queries are read (split
     at the ceiling, as fetch() does) for the postings of its own last `days`,
@@ -749,19 +806,28 @@ def walk_pairs(pairs: List[tuple], on_pair: Callable[[str, str, List[dict], dict
     started_at (UTC, before the pair's first request), days, failed (a query
     of the pair gave up, or its cards stopped parsing) and errors. Reads no
     descriptions: the caller does, for what it keeps. Returns the walk's note.
+
+    The count is of pages, against `expected_pages` (one per pair,
+    estimate_pages; PAGES_PER_PAIR_GUESS each without it): a pair is 0.5%
+    of 189, and a bar by pairs stood at 0% for hours (the owner,
+    2026-12-07, task 0155: "the approximate action points over 100").
     """
     import progress
     from datetime import datetime, timezone
 
+    expected = list(expected_pages or [PAGES_PER_PAIR_GUESS] * len(pairs))
     walk = _Walk(max_pages, None, timeout)
-    tick = walk.tick = progress.Progress(len(pairs), "linkedin pairs")
+    tick = walk.tick = progress.Progress(sum(expected), "linkedin pages (estimated)")
     stats_path = Path(query_stats_to) if query_stats_to else None
-    for keyword, location, days in pairs:
+    for number, ((keyword, location, days), budget) in enumerate(zip(pairs, expected), 1):
         walk.posted_within_days = days
         walk.records, walk.by_url = [], {}
+        walk.pair_budget, walk.pair_pages = budget, 0
+        walk.pair_said = f"pair {number}/{len(pairs)}: "
         errors_before, cards_before = len(walk.errors), walk.cards_seen
         started_at = datetime.now(timezone.utc)
-        tick.say(f"reading {keyword} / {location}, the last {days} days")
+        tick.say(f"pair {number}/{len(pairs)}: reading {keyword} / {location}, the last {days} days, "
+                 f"~{budget} pages")
         walk.pair(keyword, location, split_at_ceiling)
         errors = walk.errors[errors_before:]
         # The key defence against changed markup, per pair: cards arrived and
@@ -774,8 +840,8 @@ def walk_pairs(pairs: List[tuple], on_pair: Callable[[str, str, List[dict], dict
         on_pair(keyword, location, walk.records,
                 {"started_at": started_at.isoformat(), "days": days, "failed": bool(errors),
                  "errors": errors})
-        tick.note = f"{walk.note()} - last: {keyword} / {location}"
-        tick()
+        tick.note = f"{number}/{len(pairs)} pairs, {walk.note()} - last: {keyword} / {location}"
+        tick(max(0, budget - walk.pair_pages))   # the pair's estimate is spent whatever it read
     note = (f"queries {walk.queries} ({walk.capped} at the ceiling, {walk.split_queries} narrower), "
             f"pages {walk.pages_read}, cards {walk.cards_seen}, vacancies {walk.found}")
     if walk.counts["rate_limited"]:

@@ -301,7 +301,10 @@ The project is succeeding if:
   added to it later, logs a count with its percentage: the app draws the
   step's bar from it. How exact the count is matters less than that there
   is one; `progress.Progress` says 0% as it is made, so a loop with one has
-  a bar from its start. A stage with nothing to count (a wait for the base,
+  a bar from its start. The count is of the smallest steps there is an
+  estimate for, so that the bar moves: the walk counts pages against the
+  pages each pair read before, not the pairs (a pair is 0.5% of 189;
+  task 0156). A stage with nothing to count (a wait for the base,
   one call to the model) is listed with why in `_STAGES_WITHOUT_A_COUNT`
   (`tests/test_pipeline_smoke.py`, which fails on a stage in neither
   list), and the app shows it a moving bar. Measured before: the run's

@@ -448,24 +448,56 @@ def test_each_wait_is_said_on_the_walks_count_before_it_starts(monkeypatch):
     fetch_linkedin.walk_pairs([("C#", "UK", 1)], lambda *_: None, split_at_ceiling=False)
     waits = [(line, before) for line, before in said if "429" in line]
     assert [before for _, before in waits] == [0, 1], "said before each wait, not after"
-    assert waits[0][0] == ("   linkedin pairs: 0/1 (0%) - 429 on C# / UK, page 1: waiting 30 s, "
+    assert waits[0][0] == ("   linkedin pages (estimated): 0/16 (0%) - 429 on C# / UK, page 1: waiting 30 s, "
                            "then try 2 of 4; 1 in this walk")
     assert "waiting 60 s, then try 3 of 4; 2 in this walk" in waits[1][0]
 
 
-def test_the_walk_shows_its_count_from_the_start_and_on_each_pair(monkeypatch):
-    """Task 0155: the app draws the step's bar from the first percentage;
-    before, the first came after the first pair, an hour in under 429s."""
+def test_the_walk_counts_pages_against_the_estimate_from_its_start(monkeypatch):
+    """Task 0155: the app draws the step's bar from the first percentage.
+    By pairs, the first came after the first pair, an hour in under 429s,
+    and a pair is 0.5% of 189: the count is of pages, against an estimate."""
     import progress
 
-    fake, _ = _pages(5)
+    fake, _ = _pages(40)
     _sleeps(monkeypatch, fake)
+    monkeypatch.setattr(progress, "PROGRESS_EVERY", 0)
     said = []
     monkeypatch.setattr(progress, "log", said.append)
-    fetch_linkedin.walk_pairs([("C#", "UK", 3), ("C#", "DE", 7)], lambda *_: None, split_at_ceiling=False)
-    assert said[0] == "   linkedin pairs: 0/2 (0%)"
-    assert said[1] == "   linkedin pairs: 0/2 (0%) - reading C# / UK, the last 3 days"
-    assert "   linkedin pairs: 1/2 (50%) - reading C# / DE, the last 7 days" in said
+    fetch_linkedin.walk_pairs([("C#", "UK", 3), ("C#", "DE", 7)], lambda *_: None,
+                              split_at_ceiling=False, expected_pages=[3, 10])
+    assert said[0] == "   linkedin pages (estimated): 0/13 (0%)"
+    assert said[1] == ("   linkedin pages (estimated): 0/13 (0%) - pair 1/2: reading C# / UK, "
+                       "the last 3 days, ~3 pages")
+    second = next(i for i, line in enumerate(said) if "pair 2/2: reading" in line)
+    first_pair = " ".join(said[:second])
+    assert "1/13 (7%)" in first_pair and "2/13 (15%)" in first_pair
+    assert "4/13" not in first_pair, "a pair past its estimate does not count on"
+    assert said[second].startswith("   linkedin pages (estimated): 3/13 (23%)")
+    assert any(line.startswith("   linkedin pages (estimated): 4/13 (30%)") and "pair 2/2: C# / DE, page 1"
+               in line for line in said[second:])
+
+
+def test_the_estimate_is_what_each_pair_read_before_in_proportion_to_its_days(tmp_path):
+    import json
+
+    (tmp_path / "linkedin_queries_2026-12-01_010000.json").write_text(json.dumps({
+        "posted_within_days": 7, "queries": [
+            {"keyword": "C#", "market": "UK", "narrower": False, "pages": 10},
+            {"keyword": "remote C#", "market": "UK", "narrower": True, "pages": 4},
+            {"keyword": "C#", "market": "DE", "narrower": False, "pages": 6},
+            {"keyword": "C#", "market": "PL", "narrower": False, "pages": 0}]}), encoding="utf-8")
+    (tmp_path / "linkedin_queries_2026-12-05_010000.json").write_text(json.dumps({
+        "posted_within_days": 2, "queries": [
+            {"keyword": "C#", "market": "DE", "narrower": False, "pages": 2}]}), encoding="utf-8")
+    (tmp_path / "linkedin_queries_2026-12-06_010000.json").write_text("not json", encoding="utf-8")
+    before = fetch_linkedin.pages_read_before(tmp_path)
+    assert before[("C#", "UK")] == (14, 7), "the narrower queries belong to their pair"
+    assert before[("C#", "DE")] == (2, 2), "the newest walk that read the pair"
+    pages = fetch_linkedin.estimate_pages(
+        [("C#", "UK", 7), ("C#", "UK", 3), ("C#", "DE", 1), ("C#", "PL", 7), ("C#", "FR", 7)], before)
+    assert pages == [14, 6, 1, 1, 2], "never read: the median of the others"
+    assert fetch_linkedin.estimate_pages([("C#", "FR", 7)], {}) == [fetch_linkedin.PAGES_PER_PAIR_GUESS]
 
 
 def test_the_pause_between_pages_doubles_after_a_429_and_comes_back_down():
