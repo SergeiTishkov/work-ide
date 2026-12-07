@@ -147,3 +147,10 @@ class Progress:
         share = 100 * self.done // self.total if self.total else 100
         log(f"   {self.label}: {number(self.done)}/{number(self.total)} ({share}%), "
             f"~{duration(left)} left" + (f" - {self.note}" if self.note else ""))
+
+    def say(self, text: str) -> None:
+        """A progress line about the step under way, with the count where
+        it stands (the app keeps the step's bar from it), now: a wait that
+        would otherwise look like a stop (task 0154)."""
+        share = 100 * self.done // self.total if self.total else 100
+        log(f"   {self.label}: {number(self.done)}/{number(self.total)} ({share}%) - {text}")

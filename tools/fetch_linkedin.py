@@ -409,15 +409,18 @@ class _Pacer:
 
 def _fetch_search_page(keyword: str, location: str, start: int, timeout: int,
                          posted_within_days: Optional[int], counts: Optional[dict] = None,
-                         pacer: Optional[_Pacer] = None) -> str:
+                         pacer: Optional[_Pacer] = None,
+                         say: Optional[Callable[[str], None]] = None) -> str:
     """One search page; on a 429 or a dropped connection it waits
     (RATE_LIMIT_BACKOFF, one wait longer than the last) and asks again. A long
     walk meets both (2026-10-03: one "connection aborted" in 1 389 requests;
     2026-10-20: a 429 on one page in five), and a wait is cheaper than losing
-    the rest of the query. Raises when the last try fails too."""
+    the rest of the query. Raises when the last try fails too. `say` is told
+    of each wait before it starts (task 0154: a walk waiting out 429s logged
+    nothing for an hour and was taken for hung, 2026-12-07)."""
     import requests
 
-    for wait in (*RATE_LIMIT_BACKOFF, None):
+    for attempt, wait in enumerate((*RATE_LIMIT_BACKOFF, None), 1):
         try:
             return _fetch_page(keyword, location, start, timeout, posted_within_days)
         except requests.HTTPError as exc:
@@ -432,6 +435,11 @@ def _fetch_search_page(keyword: str, location: str, start: int, timeout: int,
             reason = "dropped"
         if counts is not None:
             counts[reason] = counts.get(reason, 0) + 1
+        if say is not None:
+            what = "429" if reason == "rate_limited" else "connection dropped"
+            total = f"; {counts[reason]} in this walk" if counts is not None else ""
+            say(f"{what} on {keyword} / {location}, page {start // 10 + 1}: waiting {wait} s, "
+                f"then try {attempt + 1} of {len(RATE_LIMIT_BACKOFF) + 1}{total}")
         time.sleep(wait)
     raise AssertionError("unreachable")
 
@@ -457,6 +465,9 @@ class _Walk:
         self.errors: List[str] = []
         self.counts = {"rate_limited": 0, "dropped": 0}
         self.pacer = _Pacer()
+        # The walk's count of pairs (progress.Progress), set by the caller:
+        # the waits are said on it (task 0154).
+        self.tick = None
         # What each query brought (query_stats), for choosing the pairs worth
         # asking: one entry per query, the narrower ones included.
         self.stats: List[dict] = []
@@ -488,7 +499,8 @@ class _Walk:
         for _ in range(self.max_pages):
             try:
                 page_html = _fetch_search_page(keyword, location, start, self.timeout,
-                                                 self.posted_within_days, self.counts, self.pacer)
+                                                 self.posted_within_days, self.counts, self.pacer,
+                                                 self.say)
             except Exception as exc:  # noqa: BLE001
                 self.errors.append(f"{keyword}/{location}: {type(exc).__name__}")
                 return False
@@ -556,6 +568,13 @@ class _Walk:
         for words, place in narrower:
             self.split_queries += 1
             self.query(words, place, country, narrower=True)
+
+    def say(self, text: str) -> None:
+        if self.tick is not None:
+            self.tick.say(text)
+        else:
+            import progress
+            progress.log(f"   {text}")
 
     def note(self) -> str:
         return (f"{self.pages_read} pages, {self.found} vacancies, "
@@ -651,7 +670,7 @@ def fetch(keywords: Optional[List[str]] = None,
     walk = _Walk(max_pages, posted_within_days, timeout)
     # A full walk reads every page of every pair and can take hours; it says
     # how far along it is rather than going quiet until the end.
-    tick = progress.Progress(len(keywords) * len(locations), "linkedin pairs")
+    tick = walk.tick = progress.Progress(len(keywords) * len(locations), "linkedin pairs")
     stats_path = Path(query_stats_to) if query_stats_to else None
     for keyword in keywords:
         for location in locations:
@@ -731,7 +750,7 @@ def walk_pairs(pairs: List[tuple], on_pair: Callable[[str, str, List[dict], dict
     from datetime import datetime, timezone
 
     walk = _Walk(max_pages, None, timeout)
-    tick = progress.Progress(len(pairs), "linkedin pairs")
+    tick = walk.tick = progress.Progress(len(pairs), "linkedin pairs")
     stats_path = Path(query_stats_to) if query_stats_to else None
     for keyword, location, days in pairs:
         walk.posted_within_days = days

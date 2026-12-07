@@ -435,6 +435,24 @@ def test_a_429_is_waited_out_longer_each_time_before_the_page_is_given_up(monkey
     assert records == [] and "errors: C#/UK: HTTPError" in note
 
 
+def test_each_wait_is_said_on_the_walks_count_before_it_starts(monkeypatch):
+    """Task 0154: on 2026-12-07 a walk waiting out 429s logged nothing for an
+    hour and was taken for hung."""
+    import progress
+
+    fake, _ = _pages(5)
+    limited, _ = _limited(2, fake)
+    slept = _sleeps(monkeypatch, limited)
+    said = []
+    monkeypatch.setattr(progress, "log", lambda line: said.append((line, len(slept))))
+    fetch_linkedin.walk_pairs([("C#", "UK", 1)], lambda *_: None, split_at_ceiling=False)
+    waits = [(line, before) for line, before in said if "429" in line]
+    assert [before for _, before in waits] == [0, 1], "said before each wait, not after"
+    assert waits[0][0] == ("   linkedin pairs: 0/1 (0%) - 429 on C# / UK, page 1: waiting 30 s, "
+                           "then try 2 of 4; 1 in this walk")
+    assert "waiting 60 s, then try 3 of 4; 2 in this walk" in waits[1][0]
+
+
 def test_the_pause_between_pages_doubles_after_a_429_and_comes_back_down():
     pacer = fetch_linkedin._Pacer()
     assert pacer.pause == fetch_linkedin.PAUSE_SECONDS
