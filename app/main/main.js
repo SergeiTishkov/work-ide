@@ -179,6 +179,7 @@ function registerIpc(window) {
   handle('cancel-task', (id) => tasks.cancel(Number(id)));
   handle('cancel-queued', (identity) => tasks.cancelQueued(identity || null));
   handle('clear-tasks', () => tasks.clearFinished());
+  handle('hide-task', (id) => tasks.hideTask(Number(id)));
   handle('schedules', () => tasks.schedules());
   handle('save-schedule', (schedule) => tasks.saveSchedule(schedule));
   handle('enable-schedule', (id, on) => tasks.enableSchedule(id, Boolean(on)));

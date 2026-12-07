@@ -307,7 +307,9 @@ The project is succeeding if:
   task 0156). A stage with nothing to count (a wait for the base,
   one call to the model) is listed with why in `_STAGES_WITHOUT_A_COUNT`
   (`tests/test_pipeline_smoke.py`, which fails on a stage in neither
-  list), and the app shows it a moving bar. Measured before: the run's
+  list), and the app shows it a bar of dashes. The bar is ten characters,
+  a square a tenth done, the percentage on hover (task 0157); it shows how
+  far, not how long: a percent may take 40 minutes and the next 25 three. Measured before: the run's
   fetch showed no bar for 2.5 hours while LinkedIn answered 429, and the
   load, the save and the selection never had one.
 - **A change does not send the existing vacancies to the AI again.** After

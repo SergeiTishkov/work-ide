@@ -305,6 +305,21 @@ def test_cleared_tasks_stay_cleared_and_active_ones_cannot_be(conn):
     assert taskq.hide(conn, [queued["id"]]) == 0
 
 
+def test_clearing_the_finished_keeps_the_stopped_and_the_failed(conn):
+    """Task 0157: "Clear finished" took two stopped LinkedIn runs with it."""
+    worker(conn)
+    ended = {}
+    for state in ("done", "stopped", "failed"):
+        task = taskq.add(conn, "rest", "ftf", origin="app")["task"]
+        claim(conn)
+        taskq.finish(conn, task["id"], state)
+        ended[state] = task["id"]
+    assert taskq.hide(conn) == 1
+    assert sorted(t["id"] for t in taskq.tasks(conn)) == sorted([ended["stopped"], ended["failed"]])
+    assert taskq.hide(conn, [ended["stopped"]]) == 1, "one by one, whatever way it ended"
+    assert [t["id"] for t in taskq.tasks(conn)] == [ended["failed"]]
+
+
 def test_a_run_started_by_hand_registers_itself_and_ends_done(isolated_data_dir, monkeypatch):
     monkeypatch.delenv(taskq.TASK_ENV, raising=False)
     with taskq.Registered("rest", "ftf", log_path=isolated_data_dir / "p.log") as reg:

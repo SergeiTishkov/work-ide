@@ -316,9 +316,17 @@ class QueueClient {
     return { ok: true, cancelled };
   }
 
-  // Cleared for good: a restart does not bring them back (task 0060).
+  // Cleared for good: a restart does not bring them back (task 0060). The
+  // finished ones only, done or skipped; a stopped or failed task stays
+  // until it is cleared by itself (task 0157).
   async clearFinished() {
     await this.taskq(['hide', '--json']);
+    return { ok: true };
+  }
+
+  async hideTask(id) {
+    if (!Number.isInteger(id)) throw new Error(`invalid task id: ${id}`);
+    await this.taskq(['hide', String(id), '--json']);
     return { ok: true };
   }
 

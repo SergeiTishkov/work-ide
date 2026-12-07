@@ -369,11 +369,21 @@ def stop(conn: sqlite3.Connection, task_id: int) -> dict:
     return {"ok": True, "task": get(conn, task_id)}
 
 
+# What "Clear finished" clears: the tasks that ended by finishing. A stopped,
+# failed or interrupted task stays until it is cleared by its own id (the
+# owner, 2026-12-07, task 0157: two stopped LinkedIn runs went with the
+# finished ones).
+CLEARED_AS_FINISHED = ("done", "skipped")
+
+
 def hide(conn: sqlite3.Connection, ids: Optional[Iterable[int]] = None) -> int:
     """Clears ended tasks from the panel, for good (task 0060: a cleared
-    batch came back after every restart). None: every ended task."""
+    batch came back after every restart). None: every finished task
+    (CLEARED_AS_FINISHED); ids: those, whatever way they ended."""
     if ids is None:
-        cur = conn.execute("UPDATE tasks SET hidden = 1 WHERE hidden = 0 AND state NOT IN ('queued', 'running')")
+        cur = conn.execute(
+            f"UPDATE tasks SET hidden = 1 WHERE hidden = 0 AND state IN "
+            f"({', '.join('?' * len(CLEARED_AS_FINISHED))})", CLEARED_AS_FINISHED)
     else:
         ids = [int(i) for i in ids]
         if not ids:
@@ -888,7 +898,8 @@ def main(argv=None) -> int:
     p = command("wait", help="until the tasks end; exit 0 when all ended done")
     p.add_argument("ids", type=int, nargs="+")
     p.add_argument("--timeout", type=float)
-    p = command("hide", help="clear ended tasks from the panel (no ids: all ended)")
+    p = command("hide", help="clear ended tasks from the panel (no ids: the finished ones, "
+                             "done or skipped)")
     p.add_argument("ids", type=int, nargs="*")
     command("status", help="the workers and what they run")
     command("current", help="the queue task this process runs in, if a worker started it")

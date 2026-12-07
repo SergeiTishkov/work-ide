@@ -830,6 +830,9 @@
   // task (main/queue.js); the bottom panel lists the tasks and the log of one.
 
   const ACTIVE_TASK = new Set(['queued', 'running']);
+  // What "Clear finished" clears (tools/taskq.py CLEARED_AS_FINISHED, task
+  // 0157); any other ended task has a button of its own.
+  const CLEARED_AS_FINISHED = new Set(['done', 'skipped']);
 
   function findTask(identity, kind, vacancyId = null) {
     const own = state.tasks.find((task) => ACTIVE_TASK.has(task.state) && task.identity === identity
@@ -3512,15 +3515,18 @@
     return percent == null ? null : { percent, what: stepName(step) };
   }
 
+  // Ten characters, one a tenth: a square done, a dash to go; the percentage
+  // on hover. A step with no count yet: ten dashes (the owner, 2026-12-07,
+  // task 0157; a moving band before it said nothing of how far).
+  const BAR_CELLS = 10;
   function progressBar(percent, testid, what) {
     if (percent == null) return null;
-    if (percent === 'busy') {
-      return el('span', { class: 'task-bar busy', testid, 'data-busy': 'true', title: what || '' });
-    }
-    return el('progress', {
-      class: 'task-bar', testid, max: '100', value: String(percent),
-      title: [what, `${percent}%`].filter(Boolean).join(': '),
-    });
+    const busy = percent === 'busy';
+    const full = busy ? 0 : Math.min(BAR_CELLS, Math.floor(percent / (100 / BAR_CELLS)));
+    return el('span', {
+      class: 'task-bar', testid, ...(busy ? { 'data-busy': 'true' } : { 'data-percent': String(percent) }),
+      title: [what, busy ? t('task.no_count') : `${percent}%`].filter(Boolean).join(': '),
+    }, '■'.repeat(full) + '-'.repeat(BAR_CELLS - full));
   }
 
   function stepName(step) {
@@ -3736,17 +3742,22 @@
       class: 'link task-cancel', testid: 'task-cancel',
       title: task.kind === 'batch' ? t('batch.stop') : t('task.cancel'),
       onclick: (event) => { event.stopPropagation(); askStop(task); },
+    }, '✕'),
+    !ACTIVE_TASK.has(task.state) && !CLEARED_AS_FINISHED.has(task.state) && el('button', {
+      class: 'link task-cancel', testid: 'task-hide', title: t('task.hide'),
+      onclick: (event) => { event.stopPropagation(); guarded(() => api.hideTask(task.id)); },
     }, '✕')), ...stepRows(task)]));
     list.scrollTop = scroll;
     const queued = state.tasks.filter((task) => task.state === 'queued').length;
     const finished = state.tasks.filter((task) => !ACTIVE_TASK.has(task.state)).length;
+    const clearable = state.tasks.filter((task) => CLEARED_AS_FINISHED.has(task.state)).length;
     document.querySelector('[data-testid="task-list-title"]').replaceChildren(
       el('span', {}, t('task.list_title', { n: state.tasks.length - finished })),
       el('span', { class: 'pane-actions' },
         queued > 0 && el('button', {
           class: 'link', testid: 'tasks-cancel-queued', onclick: () => guarded(() => api.cancelQueued(null)),
         }, t('task.cancel_queued', { n: queued })),
-        finished > 0 && state.settings.showFinished && el('button', {
+        clearable > 0 && state.settings.showFinished && el('button', {
           class: 'link', testid: 'tasks-clear', onclick: () => guarded(() => api.clearTasks()),
         }, t('task.clear')),
         el('button', {

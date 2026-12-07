@@ -112,16 +112,34 @@ class StepTracker {
     return last && last.state === 'running' ? last : null;
   }
 
+  // step.began: when the log says it began (logTime), else now.
   begin(step) {
-    this.close('done');
-    this.list.push({ duration: null, note: null, progress: null, ...step, state: 'running', began: this.now() });
+    const began = step.began != null ? step.began : this.now();
+    this.close('done', {}, began);
+    this.list.push({ duration: null, note: null, progress: null, ...step, state: 'running', began });
   }
 
-  close(state, fields = {}) {
+  // at: when it ended, now unless the log says (the next stage's start).
+  close(state, fields = {}, at = this.now()) {
     const step = this.current();
     if (!step) return;
     Object.assign(step, { state, progress: null, ...fields });
-    if (!step.duration) step.duration = clock(this.now() - step.began);
+    if (!step.duration) step.duration = clock(at - step.began);
+  }
+
+  // A stage's start from its log line's clock ("[16:10:26]", the local
+  // time of tools/progress.py), the latest such moment not after now. A log
+  // read again after the app's restart kept its steps' times from the
+  // reading, so a stage of 2:45 showed 0:23 (the owner, 2026-12-07, task
+  // 0157). A stage longer than a day reads as less than one.
+  logTime(text) {
+    const [h, m, s] = text.split(':').map(Number);
+    const now = this.now();
+    const at = new Date(now);
+    at.setHours(h, m, s, 0);
+    let ms = at.getTime();
+    if (ms > now + 60000) ms -= 24 * 3600 * 1000;
+    return ms;
   }
 
   // One line of the task's log; true when the steps changed.
@@ -129,9 +147,9 @@ class StepTracker {
     if (!this.list.length && this.agent) this.begin({ key: 'prepare', agent: true });
     const stage = STAGE.exec(line);
     if (stage) {
-      const [, , mark, rest] = stage;
+      const [, time, mark, rest] = stage;
       if (mark === '>>') {
-        this.begin({ key: stageKey(rest), name: rest.replace(/:.*$/, '') });
+        this.begin({ key: stageKey(rest), name: rest.replace(/:.*$/, ''), began: this.logTime(time) });
         return true;
       }
       const step = this.current();

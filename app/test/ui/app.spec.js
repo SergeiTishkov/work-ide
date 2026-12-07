@@ -1995,6 +1995,13 @@ test('documents the app queued itself show on their cards and in the panel, mark
   // what the app queued itself shows no result on the card: the folder has it
   await expect(row.getByTestId('cv-result')).toHaveCount(0);
   await page.getByTestId('tasks-clear').click();
+  // the cancelled letter is not a finished task: it stays, and goes by its own button (task 0157)
+  await expect(page.getByTestId('task-1')).toHaveCount(0);
+  const cancelled = page.getByTestId('task-2');
+  await expect(cancelled).toHaveAttribute('data-state', 'stopped');
+  await cancelled.hover();
+  await cancelled.getByTestId('task-hide').click();
+  expect(await calls(page, 'hideTask')).toEqual([[2]]);
   await expect(page.getByTestId('task-empty')).toBeVisible();
 });
 
@@ -2108,12 +2115,13 @@ test('a collection shows its steps under it while it runs, folded or opened by i
   await expect(step(2)).toContainText('a stage the app has no name for');
   // how far it is, as a bar (task 0149): on the running step while the steps
   // are shown, on the task while they are folded; none for an ended step
-  await expect(page.getByTestId('task-step-bar-1-1')).toHaveAttribute('value', '21');
+  await expect(page.getByTestId('task-step-bar-1-1')).toHaveAttribute('data-percent', '21');
+  await expect(page.getByTestId('task-step-bar-1-1')).toHaveText('■■--------');   // ten cells, a square a tenth
   await expect(page.getByTestId('task-step-bar-1-0')).toHaveCount(0);
   await expect(page.getByTestId('task-bar-1')).toHaveCount(0);
   await page.getByTestId('task-1').getByTestId('task-fold').click();
   await expect(step(0)).toHaveCount(0);
-  await expect(page.getByTestId('task-bar-1')).toHaveAttribute('value', '21');
+  await expect(page.getByTestId('task-bar-1')).toHaveAttribute('data-percent', '21');
   await expect(page.getByTestId('task-bar-1')).toHaveAttribute('title', `${en['step.fetch']}: 21%`);
   await page.getByTestId('task-1').getByTestId('task-fold').click();
   await expect(step(0)).toBeVisible();
@@ -2125,7 +2133,7 @@ test('a collection shows its steps under it while it runs, folded or opened by i
   await expect(step(0)).toBeVisible();
 });
 
-test('a running step with no count yet shows a moving bar, the task too while folded (task 0155)', async ({ page }) => {
+test('a running step with no count yet shows a bar of dashes, the task too while folded (tasks 0155, 0157)', async ({ page }) => {
   await open(page);
   await (await command(page, 'run-collect')).click();
   await page.evaluate(() => window.__setSteps([
@@ -2134,6 +2142,8 @@ test('a running step with no count yet shows a moving bar, the task too while fo
       progress: null, note: null, duration: null },
   ]));
   await expect(page.getByTestId('task-step-bar-1-1')).toHaveAttribute('data-busy', 'true');
+  await expect(page.getByTestId('task-step-bar-1-1')).toHaveText('----------');
+  await expect(page.getByTestId('task-step-bar-1-1')).toHaveAttribute('title', `${en['step.wait_base']}: ${en['task.no_count']}`);
   await expect(page.getByTestId('task-step-bar-1-0')).toHaveCount(0);
   await page.getByTestId('task-1').getByTestId('task-fold').click();
   await expect(page.getByTestId('task-bar-1')).toHaveAttribute('data-busy', 'true');
@@ -2142,9 +2152,10 @@ test('a running step with no count yet shows a moving bar, the task too while fo
   await page.evaluate(() => window.__setSteps([
     { key: 'fetch', name: 'fetch LinkedIn', state: 'done', duration: '2:05', note: null, progress: null },
     { key: 'load', name: 'load the knowledge base', state: 'running', began: Date.now() - 5000,
-      progress: 'load: 0/236 965 (0%)', note: null, duration: null },
+      progress: 'load: 47 393/236 965 (20%)', note: null, duration: null },
   ]));
-  await expect(page.getByTestId('task-step-bar-1-1')).toHaveAttribute('value', '0');
+  await expect(page.getByTestId('task-step-bar-1-1')).toHaveAttribute('data-percent', '20');
+  await expect(page.getByTestId('task-step-bar-1-1')).toHaveText('■■--------');
 });
 
 test('a collection lists the stages still to come: a circle to do, a spinner going, a tick done', async ({ page }) => {
@@ -2187,8 +2198,8 @@ test('the CV/CL batch is one task: its progress, its document on the card, its l
   const task = page.getByTestId('task-batch');
   await expect(task).toHaveAttribute('data-state', 'running');
   await expect(task).toContainText(`${en['task.kind.batch']} · sharp, partsharp · 8/971`);
-  await expect(task.getByTestId('task-bar-batch')).toHaveAttribute('max', '100');   // task 0149
-  await expect(task.getByTestId('task-bar-batch')).toHaveAttribute('value', '0');   // 8 of 971
+  await expect(task.getByTestId('task-bar-batch')).toHaveAttribute('data-percent', '0');   // 8 of 971, task 0149
+  await expect(task.getByTestId('task-bar-batch')).toHaveText('----------');
   await expect(task).toContainText('Senior .NET Developer a1');
   await expect(task).toContainText(en['batch.summary'].replace('{made}', '6').replace('{gone}', '0').replace('{failed}', '1'));
   const row = byId(page, 'a1');
@@ -2225,7 +2236,10 @@ test('the CV/CL batch is one task: its progress, its document on the card, its l
     identity: 'sharp, partsharp', state: 'stopped', progress: { index: 9, total: 971, made: 8, failed: 1, gone: 0 },
   }, ['stopped before 10/971']));
   await expect(task).toHaveAttribute('data-state', 'stopped');
-  await page.getByTestId('tasks-clear').click();
+  // a stopped task is not a finished one: it stays, and goes by its own button (task 0157)
+  await expect(page.getByTestId('tasks-clear')).toHaveCount(0);
+  await task.hover();
+  await task.getByTestId('task-hide').click();
   await expect(page.getByTestId('task-empty')).toBeVisible();
 });
 

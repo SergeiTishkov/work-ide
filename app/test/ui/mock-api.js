@@ -481,12 +481,22 @@ function installMockApi(fixture) {
       tasksChanged();
       return { ok: true };
     },
+    // the finished ones only, as tools/taskq.py hide (task 0157)
     async clearTasks() {
       record('clearTasks', []);
-      if (batch && batch.state !== 'running') batchDismissed = batch.startedAt;
+      const finished = (s) => ['done', 'skipped'].includes(s);
+      if (batch && finished(batch.state)) batchDismissed = batch.startedAt;
       for (let i = tasks.length - 1; i >= 0; i -= 1) {
-        if (!['queued', 'running'].includes(tasks[i].state)) tasks.splice(i, 1);
+        if (finished(tasks[i].state)) tasks.splice(i, 1);
       }
+      tasksChanged();
+      return { ok: true };
+    },
+    async hideTask(id) {
+      record('hideTask', [id]);
+      if (id === 'batch' && batch && batch.state !== 'running') batchDismissed = batch.startedAt;
+      const at = tasks.findIndex((task) => task.id === id && !['queued', 'running'].includes(task.state));
+      if (at >= 0) tasks.splice(at, 1);
       tasksChanged();
       return { ok: true };
     },

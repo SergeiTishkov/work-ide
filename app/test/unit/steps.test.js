@@ -16,7 +16,8 @@ test('a collection shows its steps as its log comes', () => {
   assert.deepEqual(list.map((s) => [s.key, s.state]), [['prepare', 'done'], ['fetch', 'running']]);
   assert.equal(list[0].duration, '1:05');
   assert.match(list[1].progress, /^linkedin pairs: 1\/168/);
-  assert.equal(list[1].began, 65000);
+  assert.equal(new Date(list[1].began).toTimeString().slice(0, 8), '04:14:11');   // the log's clock
+  assert.ok(list[1].began <= ms);
   steps.feed('  | [06:53:16] ok fetch - 2:39:05 (17 906 records, 12 381 new)');
   steps.feed('  | [06:53:17] >> rescore the base, current criteria (58 984 vacancies)');
   steps.feed('  | [06:58:51] !! rescore the base, current criteria (58 984 vacancies) - failed after 5:34: MemoryError');
@@ -30,6 +31,22 @@ test('a collection shows its steps as its log comes', () => {
   assert.equal(list[2].note, 'MemoryError');
   steps.finish('done');
   assert.equal(steps.steps()[3].state, 'done');
+});
+
+test("a log read again after the app's restart keeps its steps' times from the log (task 0157)", () => {
+  const at = (h, m, s, day = 7) => new Date(2026, 11, day, h, m, s).getTime();
+  let ms = at(18, 55, 0);
+  const steps = new StepTracker({ now: () => ms, agent: false });
+  steps.feed('  | [16:09:56] >> wait for LinkedIn');
+  steps.feed('  | [16:10:26] >> fetch LinkedIn (189 pairs, each for the days since its own collection: 3-7)');
+  let list = steps.steps();
+  assert.equal(list[0].duration, '0:30', 'closed by the next stage at its own time');
+  assert.equal(list[1].began, at(16, 10, 26));
+  // a stage begun before midnight, read after it
+  ms = at(0, 10, 0, 8);
+  const late = new StepTracker({ now: () => ms, agent: false });
+  late.feed('  | [23:50:00] >> fetch LinkedIn');
+  assert.equal(late.steps()[0].began, at(23, 50, 0));
 });
 
 test('the fast cycle ends with the summary by the agent instead of the checklist', () => {

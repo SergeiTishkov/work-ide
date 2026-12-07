@@ -171,6 +171,8 @@
   'task.cancel': 'Cancel',
   'task.cancel_queued': 'Cancel queued ({n})',
   'task.clear': 'Clear finished',
+  'task.hide': 'Remove from the list',
+  'task.no_count': 'no count yet',
   'task.list_title': 'Tasks ({n} active)',
   'task.empty': 'No tasks. What the app, the agent, a terminal or a schedule adds shows here.',
   'task.none_shown': 'Nothing running or queued. Finished tasks are hidden: the gear shows them.',

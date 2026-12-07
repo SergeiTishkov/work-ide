@@ -48,6 +48,7 @@ contextBridge.exposeInMainWorld('api', {
   cancelTask: (id) => call('cancel-task', id),
   cancelQueued: (identity) => call('cancel-queued', identity ?? null),
   clearTasks: () => call('clear-tasks'),
+  hideTask: (id) => call('hide-task', id),
   // Schedules (tools/schedules.py, task 0061)
   listSchedules: () => call('schedules'),
   saveSchedule: (schedule) => call('save-schedule', schedule),
