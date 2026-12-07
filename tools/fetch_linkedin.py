@@ -524,6 +524,10 @@ class _Walk:
             self.cards_seen += len(cards)
             self.pages_read += 1
             start += len(cards)
+            # A pair can take an hour under 429s: its pages say they move
+            # (task 0155), on the walk's count of pairs.
+            if self.tick is not None:
+                self.tick.pulse(f"{keyword} / {location}, page {start // 10}; {self.note()}")
 
             fresh_here = 0
             asked = f"{keyword} @ {location}"
@@ -757,6 +761,7 @@ def walk_pairs(pairs: List[tuple], on_pair: Callable[[str, str, List[dict], dict
         walk.records, walk.by_url = [], {}
         errors_before, cards_before = len(walk.errors), walk.cards_seen
         started_at = datetime.now(timezone.utc)
+        tick.say(f"reading {keyword} / {location}, the last {days} days")
         walk.pair(keyword, location, split_at_ceiling)
         errors = walk.errors[errors_before:]
         # The key defence against changed markup, per pair: cards arrived and

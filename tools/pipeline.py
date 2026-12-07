@@ -522,7 +522,7 @@ def finalize(vacancies: dict, prev_companies: dict, state: dict,
     # scoring before companies.json is rebuilt.
     _rescore_stage(vacancies, criteria, profile, prev_companies, "current criteria")
     with progress.stage("mark near-duplicates") as st:
-        st.note = f"{kb.mark_duplicates(vacancies)} marked"
+        st.note = f"{kb.mark_duplicates(vacancies, tick=progress.Progress(len(vacancies), 'duplicates'))} marked"
     with progress.stage("check links") as st:
         keep = Keeper()
         link_stats = link_check.check_links(vacancies, on_done=keep)
@@ -530,7 +530,8 @@ def finalize(vacancies: dict, prev_companies: dict, state: dict,
         st.note = _stats_note(link_stats)
     state["last_link_check"] = link_stats
     with progress.stage("rebuild companies") as st:
-        companies = kb.build_companies_from_vacancies(vacancies, prev_companies)
+        companies = kb.build_companies_from_vacancies(
+            vacancies, prev_companies, tick=progress.Progress(len(vacancies), "companies"))
         st.note = f"{progress.number(len(companies))} companies"
 
     # Fetching descriptions for shortlist vacancies that arrived without one.
@@ -666,13 +667,15 @@ def _save_and_select(vacancies: dict, companies: dict, state: dict, selection_ki
     selection's id."""
     queue_ai_read(vacancies, state)
     with progress.stage("save the knowledge base"):
-        kb.save_vacancies(vacancies)
+        kb.save_vacancies(vacancies, tick=progress.Progress(len(vacancies), "save"))
         kb.save_companies(companies)
         common.save_json_atomic(common.STATE_PATH, state)
     # What the desktop app lists. After the save: selection rows reference
     # vacancies that must already be in the database.
     with progress.stage(f"record the selection ({selection_kind})") as st:
-        selection_id = selections.record(vacancies, state, kind=selection_kind)
+        selection_id = selections.record(
+            vacancies, state, kind=selection_kind,
+            tick=progress.Progress(selections.RECORD_PARTS, "selection", every=0))
         st.note = (f"#{selection_id}, "
                    f"{progress.number(len(selections.listed_vacancies(vacancies)))} listed")
 
@@ -830,7 +833,7 @@ def run_pipeline(include_manual_placeholder_note: bool = True,
     profile = score.load_profile()
 
     with progress.stage("load the knowledge base") as st:
-        vacancies = kb.load_vacancies()
+        vacancies = kb.load_vacancies(tick=progress.Progress(kb.count_vacancies(), "load"))
         prev_companies = kb.load_companies()
         st.note = (f"{progress.number(len(vacancies))} vacancies, "
                    f"{progress.number(len(prev_companies))} companies")
@@ -888,7 +891,7 @@ def linkedin_params(days: int) -> dict:
 def _load():
     common.ensure_dirs()
     with progress.stage("load the knowledge base") as st:
-        vacancies = kb.load_vacancies()
+        vacancies = kb.load_vacancies(tick=progress.Progress(kb.count_vacancies(), "load"))
         prev_companies = kb.load_companies()
         st.note = (f"{progress.number(len(vacancies))} vacancies, "
                    f"{progress.number(len(prev_companies))} companies")
@@ -1006,12 +1009,13 @@ def process_top(vacancies: dict, prev_companies: dict, state: dict, criteria: di
             rescore_all(top, criteria, profile, prev_companies)
 
     with progress.stage("mark near-duplicates") as st:
-        st.note = f"{kb.mark_duplicates(vacancies)} marked"
+        st.note = f"{kb.mark_duplicates(vacancies, tick=progress.Progress(len(vacancies), 'duplicates'))} marked"
     with progress.stage("check links of the top") as st:
         state["last_link_check"] = link_check.check_links(top_subset(vacancies))
         st.note = _stats_note(state["last_link_check"])
     with progress.stage("rebuild companies") as st:
-        companies = kb.build_companies_from_vacancies(vacancies, prev_companies)
+        companies = kb.build_companies_from_vacancies(
+            vacancies, prev_companies, tick=progress.Progress(len(vacancies), "companies"))
         st.note = f"{progress.number(len(companies))} companies"
     try:
         with progress.stage("find direct application channels") as st:
@@ -1427,7 +1431,7 @@ def run_rescore() -> dict:
     vacancies, companies, state = _load()
     _rescore_stage(vacancies, score.load_criteria(), score.load_profile(), companies, "by hand")
     with progress.stage("mark near-duplicates") as st:
-        st.note = f"{kb.mark_duplicates(vacancies)} marked"
+        st.note = f"{kb.mark_duplicates(vacancies, tick=progress.Progress(len(vacancies), 'duplicates'))} marked"
     selection_id = _save_and_select(vacancies, companies, state, "rebuild")
     return {"new_vacancies": 0, "total_in_kb": len(vacancies), "selection_id": selection_id,
             "waiting_for_ai": unscreened_count(vacancies),

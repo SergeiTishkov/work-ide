@@ -131,6 +131,17 @@ def test_build_companies_does_not_duplicate_vacancy_ids_on_rebuild(isolated_data
     assert len(companies2[slug]["vacancy_ids"]) == 1
 
 
+def test_duplicates_and_companies_count_the_vacancies_for_the_bar(isolated_data_dir):
+    """Task 0155: both steps show how far they are."""
+    vacancies = {}
+    kb.merge_vacancy(vacancies, make_normalized(vid_suffix="1"), DUMMY_COMPUTED)
+    kb.merge_vacancy(vacancies, make_normalized(vid_suffix="2"), DUMMY_COMPUTED)
+    ticks = []
+    assert kb.mark_duplicates(vacancies, tick=lambda: ticks.append("d")) == 1
+    kb.build_companies_from_vacancies(vacancies, {}, tick=lambda: ticks.append("c"))
+    assert ticks == ["d", "d", "c", "c"]
+
+
 def test_mark_duplicates_collapses_exact_title_company_repost(isolated_data_dir):
     vacancies = {}
     kb.merge_vacancy(vacancies, make_normalized(vid_suffix="1"), DUMMY_COMPUTED)

@@ -7,6 +7,8 @@ does list what passed.
 """
 import json
 
+import re
+
 import pytest
 
 import common
@@ -527,6 +529,49 @@ def test_the_linkedin_run_merges_each_pair_as_it_is_read(isolated_data_dir, monk
     monkeypatch.setattr(fetch_linkedin, "walk_pairs", _walk_of({"United Kingdom": [1], "Germany": [2]}, walks))
     pipeline.walk_linkedin()
     assert [days for _k, _l, days in walks[0]] == [1, 1]
+
+
+# The LinkedIn run's stages with no count of their own: the app shows them a
+# moving bar (task 0155). A stage added to the run lands in neither list and
+# fails the test below until it says how far it is.
+_STAGES_WITHOUT_A_COUNT = {
+    "wait for the base": "a wait for another run: no count to go by",
+    "AI brief": "one call to the model",
+}
+# Faked in the test; their real loops count (link_check, apply_channels).
+_STAGES_FAKED_HERE = {"check links of the top", "find direct application channels"}
+
+
+def test_every_stage_of_the_linkedin_run_says_how_far_it_is(isolated_data_dir, monkeypatch):
+    """The owner, 2026-12-07 (task 0155): a bar on every LinkedIn step, and
+    on every LinkedIn step added later. The app draws it from a progress
+    line with a percentage under the stage."""
+    import fetch_linkedin
+    import progress
+    import runstate
+
+    lines = []
+    monkeypatch.setattr(progress, "log", lines.append)
+    monkeypatch.setattr(fetch_linkedin, "walk_pairs", _walk_of({"United Kingdom": [1], "Germany": [2]}, []))
+    monkeypatch.setattr(pipeline, "load_sources_config", lambda: _PAIRS_CONFIG)
+    _quiet_top(monkeypatch)
+    walked = pipeline.walk_linkedin()
+    with runstate.PipelineRun(wait=True):
+        pipeline.finish_linkedin(walked)
+
+    counted, stage = {}, None
+    for line in lines:
+        if line.startswith(">> "):
+            stage = re.sub(r" \(.*$", "", line[3:])
+            counted[stage] = False
+        elif line.startswith(("ok ", "!! ")):
+            stage = None
+        elif stage and re.search(r"\(\d{1,3}%\)", line):
+            counted[stage] = True
+    assert "fetch LinkedIn" in counted and "save the knowledge base" in counted
+    silent = {name for name, said in counted.items()
+              if not said and name not in _STAGES_WITHOUT_A_COUNT and name not in _STAGES_FAKED_HERE}
+    assert not silent, f"stages with no percentage, so no bar in the app: {sorted(silent)}"
 
 
 def test_pairs_read_while_the_base_is_busy_wait_and_a_failed_merge_is_an_emergency(isolated_data_dir, monkeypatch):

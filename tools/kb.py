@@ -36,15 +36,20 @@ def now_iso() -> str:
 # the front door to the data, and checking here is cheaper than one day writing
 # one person's verdicts into another person's rows.
 
-def load_vacancies(ids=None) -> dict:
+def load_vacancies(ids=None, tick=None) -> dict:
     """The whole base, or only the vacancies named in `ids` (db.load_vacancies)."""
     common.require_identity()
-    return db.load_vacancies(ids)
+    return db.load_vacancies(ids, tick=tick)
 
 
-def save_vacancies(vacancies: dict) -> None:
+def count_vacancies() -> int:
     common.require_identity()
-    db.save_vacancies(vacancies)
+    return db.count_vacancies()
+
+
+def save_vacancies(vacancies: dict, tick=None) -> None:
+    common.require_identity()
+    db.save_vacancies(vacancies, tick=tick)
 
 
 def load_companies() -> dict:
@@ -156,7 +161,7 @@ def _filled(record: dict, paid: frozenset = frozenset()) -> tuple:
     )
 
 
-def mark_duplicates(vacancies: dict) -> int:
+def mark_duplicates(vacancies: dict, tick=None) -> int:
     """Marks near-duplicates — the same vacancy posted twice. Observed in
     practice: We Work Remotely sometimes returns one post under two different
     URLs, and LinkedIn posts one job once for each country. Records count as
@@ -207,6 +212,8 @@ def mark_duplicates(vacancies: dict) -> int:
             common.normalize_for_matching(v.get("title")),
         )
         by_key.setdefault(key, []).append(vid)
+        if tick is not None:        # a progress.Progress over the vacancies (task 0155)
+            tick()
 
     paid = frozenset(common.paid_sources())
     marked = 0
@@ -221,7 +228,8 @@ def mark_duplicates(vacancies: dict) -> int:
     return marked
 
 
-def build_companies_from_vacancies(vacancies: dict, previous_companies: Optional[dict] = None) -> dict:
+def build_companies_from_vacancies(vacancies: dict, previous_companies: Optional[dict] = None,
+                                   tick=None) -> dict:
     """companies.json is a view derived from vacancies.json, plus per-company
     notes entered by hand. It is rebuilt whole on every run so that the
     counters (vacancy_ids, signals) can never drift away from the real state of
@@ -251,6 +259,8 @@ def build_companies_from_vacancies(vacancies: dict, previous_companies: Optional
         companies[slug] = carried
     for v in vacancies.values():
         upsert_company(companies, v.get("company", "Unknown"), v)
+        if tick is not None:        # a progress.Progress over the vacancies (task 0155)
+            tick()
     return companies
 
 

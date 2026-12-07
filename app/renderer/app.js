@@ -3492,10 +3492,13 @@
 
   // How far a running step or task is, when its log says so (task 0149):
   // the pipeline's progress lines ("linkedin pairs: 32/189 (16%), ..."), a
-  // batch's document of all. Tasks with no such count show none.
+  // batch's document of all. A running step with no count yet (a wait for
+  // the base, one AI call) shows a moving bar: every step shows one (the
+  // owner, 2026-12-07, task 0155). 'busy' for that, null for no bar.
   function stepPercent(step) {
-    const found = step && step.state === 'running' ? /\((\d{1,3})%\)/.exec(step.progress || '') : null;
-    return found ? Math.min(100, Number(found[1])) : null;
+    if (!step || step.state !== 'running') return null;
+    const found = /\((\d{1,3})%\)/.exec(step.progress || '');
+    return found ? Math.min(100, Number(found[1])) : 'busy';
   }
 
   function taskProgress(task) {
@@ -3511,6 +3514,9 @@
 
   function progressBar(percent, testid, what) {
     if (percent == null) return null;
+    if (percent === 'busy') {
+      return el('span', { class: 'task-bar busy', testid, 'data-busy': 'true', title: what || '' });
+    }
     return el('progress', {
       class: 'task-bar', testid, max: '100', value: String(percent),
       title: [what, `${percent}%`].filter(Boolean).join(': '),

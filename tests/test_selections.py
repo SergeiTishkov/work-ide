@@ -383,6 +383,15 @@ def test_display_name_is_recorded_for_the_app(isolated_data_dir):
     assert name
 
 
+def test_record_says_as_each_part_ends(isolated_data_dir):
+    """Task 0155: the selection (half a minute) shows how far it is."""
+    vacancies = {"a1": _vacancy("a1")}
+    kb.save_vacancies(vacancies)
+    parts = []
+    selections.record(vacancies, {"run_count": 1}, tick=lambda: parts.append(1))
+    assert len(parts) == selections.RECORD_PARTS - 1, "the last part ends with the stage"
+
+
 def test_record_refuses_an_unknown_kind(isolated_data_dir):
     with pytest.raises(ValueError):
         selections.record({}, {}, kind="whatever")

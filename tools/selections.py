@@ -181,11 +181,16 @@ def _configured_segments() -> list:
         "all", "Everything together", everything=True, default=True)]
 
 
-def record(vacancies: dict, state: Optional[dict] = None, kind: str = "run") -> int:
+RECORD_PARTS = 4
+
+
+def record(vacancies: dict, state: Optional[dict] = None, kind: str = "run", tick=None) -> int:
     """Records the selection for the current state of the base; returns its id.
 
     Must be called after kb.save_vacancies(): selection rows reference
-    vacancies that exist in the database."""
+    vacancies that exist in the database. `tick`: told as each of its
+    RECORD_PARTS parts ends (a progress.Progress, task 0155)."""
+    tick = tick or (lambda: None)
     import report
     import segments as segments_mod
 
@@ -198,6 +203,7 @@ def record(vacancies: dict, state: Optional[dict] = None, kind: str = "run") -> 
 
     picks = load_picks()
     listed = listed_vacancies(vacancies)
+    tick()
     views, items = [], []
     for v in listed:
         if v["id"] in picks:
@@ -209,6 +215,7 @@ def record(vacancies: dict, state: Optional[dict] = None, kind: str = "run") -> 
         if _pick_listed(v):
             views.append(_view_row(v))
             items.extend(_hand_items(v, [s.slug for s in configured]))
+    tick()
 
     with db.session() as conn:
         prefix = db.ensure_identity(conn, display_name=_display_name())
@@ -226,6 +233,7 @@ def record(vacancies: dict, state: Optional[dict] = None, kind: str = "run") -> 
         )
         conn.executemany(UPDATE_VIEWS, views)
         conn.executemany(INSERT_ITEMS, ((selection_id, *item) for item in items))
+        tick()
         write_source_sites(conn)
         write_company_kinds(conn)
         write_listed_classes(conn, prefix)

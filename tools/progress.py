@@ -123,7 +123,14 @@ class Progress:
         self.note = ""
         self.started = time.monotonic()
         self.last_report = self.started
+        self.last_said = self.started
         self.done_at_last_report = 0
+        # The count at 0% as the loop starts: the app draws a step's bar from
+        # the first line with a percentage, and a loop shorter than `every`,
+        # or one whose first item takes an hour, said none (the owner,
+        # 2026-12-07, task 0155: a bar on every step).
+        if total:
+            log(f"   {label}: 0/{number(total)} (0%)")
 
     def __call__(self, step: int = 1) -> None:
         self.done += step
@@ -154,3 +161,10 @@ class Progress:
         would otherwise look like a stop (task 0154)."""
         share = 100 * self.done // self.total if self.total else 100
         log(f"   {self.label}: {number(self.done)}/{number(self.total)} ({share}%) - {text}")
+        self.last_said = time.monotonic()
+
+    def pulse(self, text: str) -> None:
+        """say(), at most every `every` seconds: where an item takes long
+        and its inside moves (the pages of one LinkedIn pair, task 0155)."""
+        if time.monotonic() - max(self.last_report, self.last_said) >= self.every:
+            self.say(text)

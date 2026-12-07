@@ -296,6 +296,17 @@ The project is succeeding if:
   in (the owner, 2026-10-20), and the panel never showed a run the agent
   started. A session a worker started for a task (`taskq.py current`
   names it) is that task and does the work itself.
+- **Every step of a LinkedIn run shows how far it is** (the owner,
+  2026-12-07, task 0155). Each stage of the LinkedIn run, and each one
+  added to it later, logs a count with its percentage: the app draws the
+  step's bar from it. How exact the count is matters less than that there
+  is one; `progress.Progress` says 0% as it is made, so a loop with one has
+  a bar from its start. A stage with nothing to count (a wait for the base,
+  one call to the model) is listed with why in `_STAGES_WITHOUT_A_COUNT`
+  (`tests/test_pipeline_smoke.py`, which fails on a stage in neither
+  list), and the app shows it a moving bar. Measured before: the run's
+  fetch showed no bar for 2.5 hours while LinkedIn answered 429, and the
+  load, the save and the selection never had one.
 - **A change does not send the existing vacancies to the AI again.** After
   a change to the pipeline, the screening prompt or the brief, the stored
   answers of the screening model stay; the change applies to vacancies read

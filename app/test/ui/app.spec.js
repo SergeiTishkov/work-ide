@@ -2107,7 +2107,7 @@ test('a collection shows its steps under it while it runs, folded or opened by i
   await expect(step(1)).toContainText(/1:0[5-9]/);   // its time counts on
   await expect(step(2)).toContainText('a stage the app has no name for');
   // how far it is, as a bar (task 0149): on the running step while the steps
-  // are shown, on the task while they are folded; none for a step with no count
+  // are shown, on the task while they are folded; none for an ended step
   await expect(page.getByTestId('task-step-bar-1-1')).toHaveAttribute('value', '21');
   await expect(page.getByTestId('task-step-bar-1-0')).toHaveCount(0);
   await expect(page.getByTestId('task-bar-1')).toHaveCount(0);
@@ -2123,6 +2123,28 @@ test('a collection shows its steps under it while it runs, folded or opened by i
   await expect(page.getByTestId('task-bar-1')).toHaveCount(0);   // and has no bar
   await page.getByTestId('task-1').getByTestId('task-fold').click();
   await expect(step(0)).toBeVisible();
+});
+
+test('a running step with no count yet shows a moving bar, the task too while folded (task 0155)', async ({ page }) => {
+  await open(page);
+  await (await command(page, 'run-collect')).click();
+  await page.evaluate(() => window.__setSteps([
+    { key: 'fetch', name: 'fetch LinkedIn', state: 'done', duration: '2:05', note: null, progress: null },
+    { key: 'wait_base', name: 'wait for the base', state: 'running', began: Date.now() - 5000,
+      progress: null, note: null, duration: null },
+  ]));
+  await expect(page.getByTestId('task-step-bar-1-1')).toHaveAttribute('data-busy', 'true');
+  await expect(page.getByTestId('task-step-bar-1-0')).toHaveCount(0);
+  await page.getByTestId('task-1').getByTestId('task-fold').click();
+  await expect(page.getByTestId('task-bar-1')).toHaveAttribute('data-busy', 'true');
+  // the first count replaces it with the percentage
+  await page.getByTestId('task-1').getByTestId('task-fold').click();
+  await page.evaluate(() => window.__setSteps([
+    { key: 'fetch', name: 'fetch LinkedIn', state: 'done', duration: '2:05', note: null, progress: null },
+    { key: 'load', name: 'load the knowledge base', state: 'running', began: Date.now() - 5000,
+      progress: 'load: 0/236 965 (0%)', note: null, duration: null },
+  ]));
+  await expect(page.getByTestId('task-step-bar-1-1')).toHaveAttribute('value', '0');
 });
 
 test('a collection lists the stages still to come: a circle to do, a spinner going, a tick done', async ({ page }) => {

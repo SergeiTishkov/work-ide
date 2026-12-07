@@ -112,6 +112,22 @@ def test_a_fact_learned_under_one_identity_is_there_for_the_other(isolated_data_
     assert kb.load_vacancies()["a1"]["description_text"] == "The page, read once."
 
 
+def test_load_and_save_count_the_vacancies_for_the_bar(isolated_data_dir, monkeypatch):
+    """Task 0155: the load and the save of the base (40 s to 7 minutes)
+    show how far they are: the load per vacancy, the save per chunk."""
+    import db
+    monkeypatch.setattr(db, "SAVE_CHUNK", 2)
+    vacancies = {f"v{i}": _vacancy(f"v{i}") for i in range(5)}
+    saved = []
+    kb.save_vacancies(vacancies, tick=saved.append)
+    assert saved == [2, 2, 1]
+    assert kb.load_vacancies() == vacancies, "the chunks write every vacancy"
+    assert kb.count_vacancies() == 5
+    loaded = []
+    kb.load_vacancies(tick=lambda: loaded.append(1))
+    assert len(loaded) == 5
+
+
 def test_companies_round_trip_and_are_replaced_whole(isolated_data_dir):
     kb.save_companies({"acme": {"name": "Acme"}, "old": {"name": "Old"}})
     kb.save_companies({"acme": {"name": "Acme", "notes": "x"}})

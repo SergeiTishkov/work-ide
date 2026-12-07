@@ -256,14 +256,23 @@ def any_from_source(source: str) -> bool:
                             (source,)).fetchone() is not None
 
 
-def load_vacancies(ids: Optional[Iterable[str]] = None) -> dict:
+def count_vacancies() -> int:
+    """How many vacancies the base holds (the count of the load's bar)."""
+    if not exists():
+        return 0
+    with session() as conn:
+        return conn.execute("SELECT COUNT(*) FROM vacancies").fetchone()[0]
+
+
+def load_vacancies(ids: Optional[Iterable[str]] = None, tick=None) -> dict:
     """Every vacancy in the base, keyed by id, with the active identity's
     verdict on it. A vacancy the identity has not scored yet comes without
     `computed`. A missing database reads as empty — reading must not create
     files (tests and fresh identities rely on that).
 
     `ids`: only those vacancies, the ones the base holds (the LinkedIn run's
-    merge of one pair, task 0153: its own vacancies, not 200 000)."""
+    merge of one pair, task 0153: its own vacancies, not 200 000).
+    `tick`: called for each vacancy read (a progress.Progress, task 0155)."""
     prefix = identity()
     if not exists():
         return {}
@@ -279,7 +288,11 @@ def load_vacancies(ids: Optional[Iterable[str]] = None) -> dict:
             "LEFT JOIN vacancy_identity vi ON vi.vacancy_id = v.id AND vi.identity_id = ?"
             + (" WHERE 1" + only.format(col="v.id") if only else ""),
             (prefix,))
-        records = {vid: join_record(data, computed, dup) for vid, data, computed, dup in rows}
+        records = {}
+        for vid, data, computed, dup in rows:
+            records[vid] = join_record(data, computed, dup)
+            if tick is not None:
+                tick()
         # The copy the person answered stays the one shown (kb.mark_duplicates).
         for vid, status in conn.execute(
                 "SELECT vacancy_id, feedback_status FROM vacancy_identity "
@@ -328,11 +341,15 @@ def load_vacancy(vacancy_id: str) -> Optional[dict]:
         return record
 
 
-def save_vacancies(vacancies: dict) -> None:
+SAVE_CHUNK = 5000
+
+
+def save_vacancies(vacancies: dict, tick=None) -> None:
     """Upserts the facts and the active identity's verdict, in one
     transaction. The feedback columns belong to the app and are never touched
     here; rows are never deleted, the pipeline has never removed a vacancy
-    from the base."""
+    from the base. `tick(n)`: told of every SAVE_CHUNK vacancies written (a
+    progress.Progress over len(vacancies), task 0155)."""
     prefix = identity()
     facts_rows, verdict_rows = [], []
     for vid, record in vacancies.items():
@@ -343,15 +360,18 @@ def save_vacancies(vacancies: dict) -> None:
                              c.get("score"), c.get("classification"), duplicate_of))
     with session() as conn:
         ensure_identity(conn, prefix)
-        conn.executemany(
-            "INSERT INTO vacancies (id, data) VALUES (?, ?) "
-            "ON CONFLICT(id) DO UPDATE SET data = excluded.data", facts_rows)
-        conn.executemany(
-            "INSERT INTO vacancy_identity (identity_id, vacancy_id, computed, score, class, "
-            "duplicate_of) VALUES (?, ?, ?, ?, ?, ?) "
-            "ON CONFLICT(identity_id, vacancy_id) DO UPDATE SET computed = excluded.computed, "
-            "score = excluded.score, class = excluded.class, "
-            "duplicate_of = excluded.duplicate_of", verdict_rows)
+        for at in range(0, len(facts_rows), SAVE_CHUNK):
+            conn.executemany(
+                "INSERT INTO vacancies (id, data) VALUES (?, ?) "
+                "ON CONFLICT(id) DO UPDATE SET data = excluded.data", facts_rows[at:at + SAVE_CHUNK])
+            conn.executemany(
+                "INSERT INTO vacancy_identity (identity_id, vacancy_id, computed, score, class, "
+                "duplicate_of) VALUES (?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT(identity_id, vacancy_id) DO UPDATE SET computed = excluded.computed, "
+                "score = excluded.score, class = excluded.class, "
+                "duplicate_of = excluded.duplicate_of", verdict_rows[at:at + SAVE_CHUNK])
+            if tick is not None:
+                tick(len(facts_rows[at:at + SAVE_CHUNK]))
 
 
 def load_companies() -> dict:

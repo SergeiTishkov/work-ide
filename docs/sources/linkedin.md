@@ -78,7 +78,11 @@ progress line, and each wait is said before it starts, on the walk's count
 ("linkedin pairs: 3/189 (1%) - 429 on C# developer / Germany, page 2:
 waiting 60 s, then try 3 of 4; 41 in this walk"; task 0154). Before, the
 log said nothing between two pairs: on 2026-12-07 a pair read under 429s
-for an hour with no line, and the run was taken for hung and stopped. The pause between pages starts at 1.5 seconds
+for an hour with no line, and the run was taken for hung and stopped.
+The walk's count also says 0% as it starts, each pair as it starts
+("linkedin pairs: 3/189 (1%) - reading C# developer / Germany, the last 3
+days") and, at most every 15 seconds, the page a pair is on (task 0155): the
+app's bar of the step comes from these lines. The pause between pages starts at 1.5 seconds
 (`PAUSE_SECONDS`), doubles after each 429 up to 12 (`MAX_PAUSE_SECONDS`), and
 comes back down by a tenth a page that went through (`_Pacer`); the progress
 line shows it while it is above 1.5. The description reader

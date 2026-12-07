@@ -511,6 +511,13 @@ button.cv .spinner { display: inline-block; vertical-align: -1px; margin-right: 
 }
 .task-bar::-webkit-progress-bar { background: var(--accent-soft); border-radius: 3px; }
 .task-bar::-webkit-progress-value { background: var(--accent); border-radius: 3px; }
+/* a running step with no count yet: a band that moves (task 0155) */
+.task-bar.busy {
+  display: inline-block; position: relative;
+  background: linear-gradient(90deg, var(--accent-soft) 0%, var(--accent) 50%, var(--accent-soft) 100%);
+  background-size: 200% 100%; animation: task-bar-busy 1.4s linear infinite;
+}
+@keyframes task-bar-busy { from { background-position: 100% 0; } to { background-position: -100% 0; } }
 .step-time { flex: none; color: var(--muted); font-variant-numeric: tabular-nums; font-size: 11.5px; }
 .spinner.small {
   width: 10px; height: 10px; border-width: 2px;

@@ -453,6 +453,21 @@ def test_each_wait_is_said_on_the_walks_count_before_it_starts(monkeypatch):
     assert "waiting 60 s, then try 3 of 4; 2 in this walk" in waits[1][0]
 
 
+def test_the_walk_shows_its_count_from_the_start_and_on_each_pair(monkeypatch):
+    """Task 0155: the app draws the step's bar from the first percentage;
+    before, the first came after the first pair, an hour in under 429s."""
+    import progress
+
+    fake, _ = _pages(5)
+    _sleeps(monkeypatch, fake)
+    said = []
+    monkeypatch.setattr(progress, "log", said.append)
+    fetch_linkedin.walk_pairs([("C#", "UK", 3), ("C#", "DE", 7)], lambda *_: None, split_at_ceiling=False)
+    assert said[0] == "   linkedin pairs: 0/2 (0%)"
+    assert said[1] == "   linkedin pairs: 0/2 (0%) - reading C# / UK, the last 3 days"
+    assert "   linkedin pairs: 1/2 (50%) - reading C# / DE, the last 7 days" in said
+
+
 def test_the_pause_between_pages_doubles_after_a_429_and_comes_back_down():
     pacer = fetch_linkedin._Pacer()
     assert pacer.pause == fetch_linkedin.PAUSE_SECONDS
