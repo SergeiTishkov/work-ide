@@ -155,10 +155,10 @@ LINKEDIN_FULL_DAYS = 7
 # LinkedIn is read to the end of its window in every mode, the top run
 # included: the owner, 2026-10-18, had the 25-minute budget of the top run
 # (2026-10-17) removed.
-# The top run's budgets: pages read for the remote check, postings the AI
-# reads. What is left waits for the rest run.
-TOP_DESCRIPTION_LIMIT = 300
-TOP_WANTED_LIMIT = 200
+# The top run reads every page its vacancies need, with no limit (the
+# owner, 2026-12-09, task 0168: it was 300 of the top and 200 waiting on
+# their stack). The postings the AI reads keep a limit; what is left waits
+# for the rest run.
 # The AI limit is high on purpose: the CV batch starts after this run, and a
 # vacancy it picks should have been read. 2026-10-17: 462 to read, a limit of
 # 400 left a long_shot unread that the batch then made a CV for; 400 took
@@ -521,7 +521,8 @@ def duplicates_stage(vacancies: dict, criteria: dict, profile: dict, companies: 
 
 def finalize(vacancies: dict, prev_companies: dict, state: dict,
              selection_kind: str = "run",
-             description_classes=enrich_descriptions.HEAD_CLASSES) -> int:
+             description_classes=enrich_descriptions.HEAD_CLASSES,
+             read_wanted: bool = True) -> int:
     """The shared tail of the cycle: recompute companies, save KB and state,
     record the selection. Returns the selection's id.
 
@@ -561,7 +562,7 @@ def finalize(vacancies: dict, prev_companies: dict, state: dict,
         with progress.stage("fetch missing descriptions") as st:
             keep = Keeper()
             state["last_description_enrich"] = enrich_descriptions.enrich(
-                vacancies, classes=description_classes,
+                vacancies, classes=description_classes, wanted=read_wanted,
                 need_employment_types=bool(criteria.get("engagement_fit")), on_done=keep)
             keep.flush()
             st.note = _stats_note(state["last_description_enrich"])
@@ -991,8 +992,7 @@ def _read_top_descriptions(top: dict, state: dict, criteria: dict, profile: dict
     try:
         with progress.stage("remote check by the descriptions") as st:
             state["last_description_enrich"] = enrich_descriptions.enrich(
-                top, limit=TOP_DESCRIPTION_LIMIT, wanted_limit=TOP_WANTED_LIMIT,
-                need_employment_types=bool(criteria.get("engagement_fit")))
+                top, need_employment_types=bool(criteria.get("engagement_fit")))
             st.note = _stats_note(state["last_description_enrich"])
     except Exception as exc:  # noqa: BLE001 — a description must not kill the cycle
         state["last_description_enrich"] = {"error": f"{type(exc).__name__}: {exc}"}
@@ -1134,32 +1134,11 @@ def adopt_older_linkedin_files(now: Optional[datetime] = None) -> int:
     return adopted
 
 
-class PairBudget:
-    """The LinkedIn run's pages to read (TOP_DESCRIPTION_LIMIT of the top,
-    TOP_WANTED_LIMIT of the unread stack), shared out over its pairs as they
-    are merged: a pair is given its part of what is left, and what it does
-    not use goes to the pairs after it."""
-
-    def __init__(self, pairs: int, head: int = TOP_DESCRIPTION_LIMIT,
-                 wanted: int = TOP_WANTED_LIMIT) -> None:
-        self.pairs, self.head, self.wanted = max(int(pairs), 0), head, wanted
-
-    def share(self, pairs: int) -> tuple:
-        left = max(self.pairs, pairs, 1)
-        return (-(-self.head * pairs // left), -(-self.wanted * pairs // left))
-
-    def spend(self, pairs: int, stats: dict) -> None:
-        wanted = int(stats.get("unread_stack") or 0)
-        head = max(int(stats.get("considered") or 0) - wanted, 0)
-        self.pairs = max(self.pairs - pairs, 0)
-        self.head, self.wanted = max(self.head - head, 0), max(self.wanted - wanted, 0)
-
-
-def merge_linkedin_pairs(entries: List[dict], budget: PairBudget, totals: dict) -> dict:
+def merge_linkedin_pairs(entries: List[dict], totals: dict) -> dict:
     """Merges pairs read by the walk (the owner's order, 2026-12-07, task
     0153: read, save, cover, process), holding the base. Only their
-    vacancies are loaded and saved: scored, their pages read (the budget's
-    share), listed in the latest selection, the AI read queued for them; each
+    vacancies are loaded and saved: scored, the pages of those listed read,
+    listed in the latest selection, the AI read queued for them; each
     pair that met no error is covered to its read's start. The steps over the
     whole base (near-duplicates, links, companies) wait for the end of the
     walk (finish_linkedin). `totals` is added to. Returns the merge's counts."""
@@ -1176,22 +1155,17 @@ def merge_linkedin_pairs(entries: List[dict], budget: PairBudget, totals: dict) 
     counts = fetch_sources(linkedin or [{"name": "linkedin"}], vacancies, state, criteria, profile,
                            prefetched={"linkedin": (records, "; ".join(errors) or None)})
     rescore_all(vacancies, criteria, profile, companies)
-    # an entry an older run kept holds many pairs: its share is theirs
-    weight = sum(max(len(entry.get("pairs") or []), 1) for entry in entries)
-    head, wanted = budget.share(weight)
+    # Every listed vacancy's page, with no limit (task 0168; until then a
+    # share of the run's 300 and 200). The refused ones waiting on their
+    # stack (description_wanted) are not read here: the merge runs between
+    # pairs, and their pages would hold the walk (task 0161: the vacancy
+    # requests' time comes off the search pages). The read of the unread
+    # vacancies after the walk reads them (run_unread).
     need_types = bool(criteria.get("engagement_fit"))
-    # The pages are chosen here: to enrich_descriptions a limit of 0 is no
-    # limit, and a spent budget must read none.
-    chosen = enrich_descriptions.worklist(vacancies, limit=head, need_employment_types=need_types) if head else []
-    chosen += [vid for vid in (enrich_descriptions.wanted_worklist(vacancies, wanted) if wanted else [])
-               if vid not in chosen]
     try:
-        read = (enrich_descriptions.enrich({vid: vacancies[vid] for vid in chosen}, limit=0, wanted_limit=0,
-                                           need_employment_types=need_types)
-                if chosen else {"considered": 0, "unread_stack": 0})
+        read = enrich_descriptions.enrich(vacancies, need_employment_types=need_types, wanted=False)
     except Exception as exc:  # noqa: BLE001 — a description must not stop the walk
         read = {"error": f"{type(exc).__name__}: {exc}"}
-    budget.spend(weight, read)
     if read.get("considered"):
         rescore_all(vacancies, criteria, profile, companies)
     kb.save_vacancies(vacancies)
@@ -1215,7 +1189,7 @@ def merge_linkedin_pairs(entries: List[dict], budget: PairBudget, totals: dict) 
     return {**counts, "read": read, "covered": covered}
 
 
-def merge_pending(budget: PairBudget, totals: dict, log_path: Optional[Path] = None,
+def merge_pending(totals: dict, log_path: Optional[Path] = None,
                   wait: bool = False) -> bool:
     """The pending pairs merged when the base is free; with wait=False a busy
     base leaves them pending and the walk goes on. True when nothing is
@@ -1235,7 +1209,7 @@ def merge_pending(budget: PairBudget, totals: dict, log_path: Optional[Path] = N
         except runstate.AlreadyRunningError:
             progress.log(f"   the base is busy: {len(entries)} read pair(s) wait for it")
             return False
-        counts = merge_linkedin_pairs(entries, budget, totals)
+        counts = merge_linkedin_pairs(entries, totals)
         drop_merged(len(entries))
     said = (", ".join(names) if 0 < len(names) <= 3 else f"{len(names)} pairs" if names
             else "what an older run kept")
@@ -1262,7 +1236,7 @@ def walk_linkedin(log_path: Optional[Path] = None) -> Optional[dict]:
     params = fetch_params(linkedin[0])
     keywords, locations = fetch_linkedin.plan_pairs(params.get("keywords"), params.get("locations"),
                                                     params.get("skip_locations"))
-    budget, totals, failed = PairBudget(len(keywords) * len(locations)), {}, []
+    totals, failed = {}, []
     # Every request, page, pair and merge, one JSON line each (task 0158):
     # tools/linkedin_watch.py sums it up.
     events = fetch_linkedin.EventLog(fetch_linkedin.events_path())
@@ -1280,7 +1254,7 @@ def walk_linkedin(log_path: Optional[Path] = None) -> Optional[dict]:
         before = {k: totals.get(k, 0) for k in ("new", "updated", "covered", "pages_read")}
         started = time.monotonic()
         try:
-            merged = merge_pending(budget, totals, log_path)
+            merged = merge_pending(totals, log_path)
         except Exception as exc:  # noqa: BLE001
             failed.append(exc)
             events("merge_failed", entries=waiting, error=f"{type(exc).__name__}: {exc}"[:300])
@@ -1331,7 +1305,7 @@ def walk_linkedin(log_path: Optional[Path] = None) -> Optional[dict]:
                 events=events, on_part=on_part)
             st.note = (f"{progress.number(totals.get('new', 0))} new, "
                        f"{totals.get('covered', 0)} of {len(pairs)} pairs covered")
-    return {"pairs": len(pairs), "days": days, "note": note, "budget": budget, "totals": totals}
+    return {"pairs": len(pairs), "days": days, "note": note, "totals": totals}
 
 
 def finish_linkedin(walked: dict) -> dict:
@@ -1341,12 +1315,11 @@ def finish_linkedin(walked: dict) -> dict:
     the AI check, near-duplicates, links, companies, application channels,
     company facts — without reading pages again, and a "rebuild" selection
     (the baseline of what is fresh stays the top run's)."""
-    budget = walked.get("budget") or PairBudget(len(load_pending()))
     totals = walked.setdefault("totals", {})
     entries = load_pending()
     if entries:
         with progress.stage(f"merge LinkedIn's vacancies ({len(entries)} pending)"):
-            counts = merge_linkedin_pairs(entries, budget, totals)
+            counts = merge_linkedin_pairs(entries, totals)
             drop_merged(len(entries))
             progress.log(f"   {counts['new']} new, {counts['updated']} updated")
     criteria, profile = score.load_criteria(), score.load_profile()
@@ -1377,8 +1350,7 @@ def staged_linkedin() -> Optional[dict]:
     entries = load_pending()
     if not entries:
         return None
-    return {"pairs": None, "budget": PairBudget(sum(max(len(e.get("pairs") or []), 1) for e in entries)),
-            "totals": {}}
+    return {"pairs": None, "totals": {}}
 
 
 def linkedin_collected_text(walked: dict) -> str:
@@ -1451,7 +1423,9 @@ def run_source(name: str, check_contracts: bool = True) -> dict:
 def run_rest() -> dict:
     """What the top run left: the full tail (finalize) — the whole
     base rescored, every link, the pages of the top classes
-    (remote_unconfirmed no more), the AI check of what rose to the top. A
+    (remote_unconfirmed no more; nor the refused ones waiting on their
+    stack, which the read of the unread vacancies after it reads with the
+    open-check first, task 0168), the AI check of what rose to the top. A
     "rebuild" selection, so what the top run marked fresh stays fresh.
 
     It fetched LinkedIn's window again after a failed fetch until 2026-10-20;
@@ -1460,7 +1434,8 @@ def run_rest() -> dict:
     vacancies, prev_companies, state = _load()
     selection_id = finalize(
         vacancies, prev_companies, state, selection_kind="rebuild",
-        description_classes=tuple(c for c in enrich_descriptions.HEAD_CLASSES if c != "remote_unconfirmed"))
+        description_classes=tuple(c for c in enrich_descriptions.HEAD_CLASSES if c != "remote_unconfirmed"),
+        read_wanted=False)
     return {"new_vacancies": 0, "total_in_kb": len(vacancies), "selection_id": selection_id,
             "collected": "nothing: the rest run fetches nothing"}
 
@@ -1585,21 +1560,27 @@ def run_links(minutes: float = availability.DEFAULT_MINUTES) -> dict:
             "links": availability.note(stats), "collected": "nothing: the links run fetches nothing"}
 
 
-# The time the unread vacancies' check may take (run_unread): about 2,300 on
-# 2026-11-20, a request each at LinkedIn's pace (2-3 s), about two hours.
-UNREAD_MINUTES = 300
+# The unread vacancies' check has no time limit (the owner, 2026-12-09,
+# task 0168; it was 300 minutes). About 2,300 on 2026-11-20; on 2026-12-09
+# about 13,000 LinkedIn ones alone, a request each at 2-3 s: seven hours
+# the first time, then a day's new ones. It runs after the LinkedIn run
+# (taskq.collection: after the rest, which waits for LinkedIn).
+UNREAD_MINUTES = None
 
 
 def unread_vacancies(vacancies: dict) -> list:
-    """The vacancies left unread: no description, not refused by the
-    scripts (rejected: a title or a country on the card said no), not a
-    near-duplicate, not known to be closed."""
+    """The vacancies left unread: no description, not a near-duplicate, not
+    known to be closed, and not refused by the scripts (rejected: a title or
+    a country on the card said no) unless the refusal waits on their text
+    (`description_wanted`: a developer's title, refused on the stack nobody
+    read; task 0168)."""
     return [
         v for v in vacancies.values()
         if not v.get("duplicate_of") and v.get("url")
         and not (v.get("description_text") or "").strip()
         and (v.get("link_check") or {}).get("status") != "dead"
-        and (v.get("computed") or {}).get("classification") != "rejected"
+        and ((v.get("computed") or {}).get("classification") != "rejected"
+             or (v.get("computed") or {}).get("description_wanted"))
     ]
 
 
@@ -1623,7 +1604,7 @@ def opened_lately(vacancy: dict, now: Optional[datetime] = None) -> bool:
     return checked is not None and now - checked <= timedelta(hours=UNREAD_OPEN_HOURS)
 
 
-def run_unread(minutes: float = UNREAD_MINUTES) -> dict:
+def run_unread(minutes: Optional[float] = UNREAD_MINUTES) -> dict:
     """The vacancies left unread, read (task 0129): each asked first whether
     it is still open (tools/availability.py, newest first). LinkedIn: one
     request to the guest fragment, which says closed (the marker, 404) or
@@ -1663,7 +1644,8 @@ def run_unread(minutes: float = UNREAD_MINUTES) -> dict:
 
     with progress.stage(f"check that the unread vacancies are open "
                         f"({progress.number(len(asked))} unread)") as st:
-        checked = availability.check(asked, minutes=minutes, recheck_hours=0,
+        checked = availability.check(asked, minutes=float("inf") if minutes is None else minutes,
+                                     recheck_hours=0,
                                      newest_first=True, keep_facts=True, on_done=checked_one)
         fragments = checked.pop("facts")
         changed = checked.pop("changed")

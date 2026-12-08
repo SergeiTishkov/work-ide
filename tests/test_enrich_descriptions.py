@@ -378,11 +378,25 @@ def test_a_board_read_once_a_vacancy_gets_no_pause(monkeypatch, pauses):
     assert pauses == []
 
 
-def test_the_budgets_cover_a_full_linkedin_walk():
-    """Raised on 2026-10-03 with the LinkedIn walk: the old 120 and 300 left
-    most of five thousand new vacancies scored without their text."""
-    assert enrich_descriptions.DEFAULT_LIMIT >= 300
-    assert enrich_descriptions.WANTED_LIMIT >= 1000
+def test_with_no_limit_given_every_page_waiting_is_read_and_wanted_false_reads_the_shortlist_only(monkeypatch):
+    """Task 0168: no page budget (it was 300 and 1000; the top run 300 and
+    200 over 189 LinkedIn pairs). `wanted=False`: the refused ones waiting on
+    their stack are left to the read of the unread vacancies."""
+    import fetch_linkedin
+
+    monkeypatch.setattr(fetch_linkedin, "fetch_page_facts", lambda url, timeout: _facts("text"))
+    monkeypatch.setattr(enrich_descriptions, "_devitjobs_facts", lambda url, timeout: _facts("C# text"))
+
+    def base():
+        head = {f"h{n}": _vacancy(60 - n % 50, "hot_lead", url=f"https://x/{n}") for n in range(450)}
+        wanted = {f"u{n}": _unread(f"2026-09-30T00:{n // 60:02d}:{n % 60:02d}") for n in range(1200)}
+        return {**head, **wanted}
+
+    assert not hasattr(enrich_descriptions, "DEFAULT_LIMIT") and not hasattr(enrich_descriptions, "WANTED_LIMIT")
+    stats = enrich_descriptions.enrich(base())
+    assert stats["considered"] == 1650 and stats["unread_stack"] == 1200
+    stats = enrich_descriptions.enrich(base(), wanted=False)
+    assert stats["considered"] == 450 and stats["unread_stack"] == 0
 
 
 # --- task 0144: a failed request, 4dayweek, one vacancy read now ---------------

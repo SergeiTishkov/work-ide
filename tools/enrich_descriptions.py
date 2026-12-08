@@ -71,28 +71,24 @@ import report  # noqa: E402
 # until the model reads it; the model reads the description.
 #
 # `never_say_never` (task 0124): listed, so read like the rest; it comes last
-# in the score order the budget is spent in.
+# in the score order.
 HEAD_CLASSES = report.LISTED_CLASSES
 
-# How many descriptions to fetch per run. A bound rather than a target: 251
-# were outstanding on the first run, and clearing them over a few runs is
-# better than one run making 251 requests to somebody else's server.
-# Raised from 120 on 2026-10-03: LinkedIn is now walked to the end of every
-# list (five times the vacancies), and its fetcher no longer reads pages by
-# title before scoring — this queue, which reads by verdict, does it instead.
-DEFAULT_LIMIT = 300
-
-# A second queue with a budget of its own: vacancies refused only because
-# nobody had read their stack (score.STACK_UNREAD, `description_wanted`).
-# Found 2026-10-01: 238 developer titles in a single run were refused on a
-# stack no one had seen, and this step never looked at them — it reads the
-# shortlist, and they were not in it. A queue of their own rather than a place
-# in the first one: its budget is always spent on the shortlist first, so a
-# shared one would never reach them. Newest first — a vacancy a day old is
-# worth more than one from last month.
-# Raised from 300 on 2026-10-03 for the same reason as DEFAULT_LIMIT: the POC
-# of the full LinkedIn walk left 1 985 new vacancies waiting on their stack.
-WANTED_LIMIT = 1000
+# No limit on how many pages a run reads (the owner, 2026-12-09, task 0168).
+# Until then a run read at most 300 of the shortlist (DEFAULT_LIMIT) and 1000
+# of the vacancies waiting on their stack (WANTED_LIMIT); the top run 300 and
+# 200, shared out over LinkedIn's 189 pairs. Measured 2026-12-09, SHARP: of
+# the LinkedIn vacancies first seen on 2026-12-07 and 08, 33 803 of 34 077
+# refused had no text, 12 649 of them refused on their unread stack alone
+# (`description_wanted`), and 437 of 440 in remote_unconfirmed had none.
+# Since the LinkedIn walk reads a day a run (2026-12-08), a run brings a
+# day's vacancies, not a week's.
+#
+# The second list (wanted_worklist): vacancies refused only because nobody
+# had read their stack (score.STACK_UNREAD, `description_wanted`). Found
+# 2026-10-01: 238 developer titles in a single run were refused on a stack no
+# one had seen; they are not in the shortlist, so the first list never
+# reaches them. Newest first.
 
 # Days before an unsuccessful attempt is worth repeating. A page that gave
 # nothing today usually gives nothing tomorrow; a month later it may have
@@ -353,8 +349,8 @@ def worklist(vacancies: dict, classes=HEAD_CLASSES, limit: Optional[int] = None,
     fetched at collection time and 47 with no employment type — the one thing
     the page would have settled.
 
-    Ordered by score, highest first: if the budget runs out, it runs out on the
-    vacancies a person is least likely to reach.
+    Ordered by score, highest first: a run cut off, or a limit given, leaves
+    the vacancies a person is least likely to reach.
     """
     todo = []
     copies = _group_copies(vacancies)
@@ -378,9 +374,9 @@ def worklist(vacancies: dict, classes=HEAD_CLASSES, limit: Optional[int] = None,
     return keys[:limit] if limit else keys
 
 
-def wanted_worklist(vacancies: dict, limit: Optional[int] = WANTED_LIMIT) -> list:
-    """Vacancies whose verdict waits on their description (see WANTED_LIMIT),
-    newest first."""
+def wanted_worklist(vacancies: dict, limit: Optional[int] = None) -> list:
+    """Vacancies whose verdict waits on their description (score.STACK_UNREAD),
+    newest first. No limit given (None or 0): all of them."""
     todo = []
     copies = _group_copies(vacancies)
     for key, record in vacancies.items():
@@ -398,12 +394,14 @@ def wanted_worklist(vacancies: dict, limit: Optional[int] = WANTED_LIMIT) -> lis
     return keys[:limit] if limit else keys
 
 
-def enrich(vacancies: dict, classes=HEAD_CLASSES, limit: int = DEFAULT_LIMIT,
+def enrich(vacancies: dict, classes=HEAD_CLASSES, limit: Optional[int] = None,
            need_employment_types: bool = False,
-           wanted_limit: int = WANTED_LIMIT,
+           wanted_limit: Optional[int] = None, wanted: bool = True,
            on_done: Optional[Callable[[dict], None]] = None) -> dict:
-    """Fetches the missing descriptions. Mutates `vacancies` in place;
-    `on_done` is told of each record read (task 0150).
+    """Fetches the missing descriptions: the shortlist's (worklist), then,
+    with `wanted`, the vacancies waiting on their stack (wanted_worklist).
+    A limit of None or 0 is no limit (task 0168). Mutates `vacancies` in
+    place; `on_done` is told of each record read (task 0150).
 
     Never raises: a description is an improvement, and failing to get one must
     not stop a research cycle. One vacancy failing must not stop the rest
@@ -414,9 +412,10 @@ def enrich(vacancies: dict, classes=HEAD_CLASSES, limit: int = DEFAULT_LIMIT,
     stats = new_stats()
     keys = list(worklist(vacancies, classes, limit, need_employment_types))
     head = set(keys)
-    wanted = [key for key in wanted_worklist(vacancies, wanted_limit) if key not in head]
-    stats["unread_stack"] = len(wanted)
-    keys += wanted
+    stacks = ([key for key in wanted_worklist(vacancies, wanted_limit) if key not in head]
+              if wanted else [])
+    stats["unread_stack"] = len(stacks)
+    keys += stacks
     tick = progress.Progress(len(keys), "descriptions")
     for key in keys:
         tick()
@@ -577,7 +576,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(
         description="Fetch descriptions for shortlist vacancies that arrived without one")
     identity_mod.add_identity_arg(parser)
-    parser.add_argument("--limit", type=int, default=DEFAULT_LIMIT)
+    parser.add_argument("--limit", type=int, default=0, help="at most this many pages (0: all)")
     parser.add_argument("--coverage", action="store_true",
                         help="Only report how many are scored blind, fetch nothing")
     args = parser.parse_args()
@@ -590,7 +589,7 @@ def main() -> None:
               % (stats["in_shortlist"], stats["without_description"]))
         return
 
-    stats = enrich(vacancies, limit=args.limit)
+    stats = enrich(vacancies, limit=args.limit, wanted_limit=args.limit)
     kb.save_vacancies(vacancies)
     print("Considered %(considered)d, fetched %(fetched)d, "
           "came back empty %(empty)d, errors %(errors)d" % stats)

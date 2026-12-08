@@ -387,10 +387,25 @@ a "rebuild" selection.
 Every collection runs it (the owner, 2026-11-20): `taskq.collection`
 queues it after the rest of the base, if the rest ended done, and the
 CV/CL batch after the rest waits for it, so the batch sees what the read
-raised into a class. There is no cap on the count, only the run's budget
-and LinkedIn's five 429s; what is left unread is asked again the next
-night, newest first. A links task of the identity already queued or going
-(a daily check, a one-off read) takes its place.
+raised into a class. There is no cap on the count, and since task 0168
+no time budget either (it was 300 minutes), only LinkedIn's five 429s in a
+row; what is left unread is asked again the next night, newest first. A
+links task of the identity already queued or going (a daily check, a
+one-off read) takes its place.
+
+**Task 0168 (the owner, 2026-12-09): no page budgets.** Every run reads
+every page its vacancies wait for: the top run, a LinkedIn pair's merge and
+the rest run had 300 pages of the listed classes and 200-1000 of the
+refused ones waiting on their stack (`description_wanted`, a developer's
+title refused on a stack nobody read). Measured that day on SHARP: of the
+LinkedIn vacancies first seen on 2026-12-07 and 08, 12 649 refused on
+their unread stack alone and 437 of 440 in remote_unconfirmed had no text.
+The refused ones waiting on their stack are this read's too (they had been
+left out with the rest of the refused): they are read here, after the
+LinkedIn run, with the open-check first, not between a walk's pairs (task
+0161: vacancy requests take their time off the search pages) nor in the
+rest run, which reads the listed classes only. The first read on
+2026-12-09: about 13 000, seven hours at 2-3 s a request.
 
 ### The search-identity system (2026-07-31)
 
@@ -1225,11 +1240,12 @@ declined.
   whatever was merged. For 189 pairs that would be 15-25 hours of holding
   the base. So the merge loads the pair's vacancies by id
   (`kb.load_vacancies(ids)`), merges and scores the records, reads the
-  pages of the top and the unread stack among them, saves them (an
+  pages of the listed ones among them, saves them (an
   upsert), lists them in the latest selection (`selections.list_in_latest`),
-  queues the AI read, and moves the pair's coverage. The pages read are the
-  run's `TOP_DESCRIPTION_LIMIT` and `TOP_WANTED_LIMIT`, shared out over the
-  pairs (`PairBudget`): a pair gets its part of what is left.
+  queues the AI read, and moves the pair's coverage. Every listed page is
+  read (task 0168; until then a share of the run's 300 and 200,
+  `PairBudget`); the refused ones waiting on their stack are left to the
+  read of the unread vacancies after the LinkedIn run.
 - **The end of the walk** (`finish_linkedin`, waiting for the base): the
   pairs still pending merged, then the top run's whole-base steps
   (`process_top`: the top rescored, the AI check, near-duplicates, links,

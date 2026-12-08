@@ -360,16 +360,6 @@ def test_each_linkedin_pair_is_asked_for_the_days_since_its_own_read_oldest_firs
     assert pipeline.linkedin_pairs_in_order(state, ["C#"], ["Spain"], False, now) == [("C#", "Spain", 7)],         "no LinkedIn vacancy in the base: the full window"
 
 
-def test_the_pages_a_linkedin_run_reads_are_shared_out_over_its_pairs():
-    budget = pipeline.PairBudget(4, head=100, wanted=40)
-    assert budget.share(1) == (25, 10)
-    budget.spend(1, {"considered": 3, "unread_stack": 1})   # a quiet pair leaves its share to the rest
-    assert budget.share(1) == (33, 13)
-    assert budget.share(3) == (98, 39), "the pairs left pending, merged at once"
-    budget.spend(3, {"considered": 300, "unread_stack": 100})
-    assert budget.share(1) == (0, 0), "the run's budget is spent"
-
-
 def test_the_top_subset_is_the_top_classes_and_what_this_run_brought():
     vacancies = {
         "hot": {"computed": {"classification": "hot_lead"}},
@@ -407,7 +397,7 @@ def test_the_top_run_end_to_end(isolated_data_dir, monkeypatch):
 
     def fake_enrich(vacancies, **kwargs):
         described["ids"] = set(vacancies)
-        described["limit"] = kwargs.get("limit")
+        described["limits"] = (kwargs.get("limit"), kwargs.get("wanted_limit"))
         return {"considered": 0}
 
     checked = {}
@@ -427,7 +417,7 @@ def test_the_top_run_end_to_end(isolated_data_dir, monkeypatch):
     assert "LinkedIn is not in this run" in result["collected"]
     assert result["new_vacancies"] == 1
     (vid,) = kb.load_vacancies()
-    assert described["ids"] == {vid} and described["limit"] == pipeline.TOP_DESCRIPTION_LIMIT
+    assert described["ids"] == {vid} and described["limits"] == (None, None), "no page budget (task 0168)"
     state = common.load_json(common.STATE_PATH, default={})
     assert state["last_run_stats"]["mode"] == "top"
     assert state["last_top_run_at"]
@@ -677,17 +667,27 @@ def test_a_failed_pair_is_not_covered_and_goes_first_next_time(isolated_data_dir
     assert walks[0][0][2] == pipeline.LINKEDIN_FULL_DAYS
 
 
-def test_a_pair_merged_after_the_runs_pages_are_spent_reads_none(isolated_data_dir, monkeypatch):
-    """To enrich_descriptions a limit of 0 is no limit."""
+def test_a_pairs_merge_reads_its_listed_vacancies_with_no_limit_and_leaves_the_unread_stack(
+        isolated_data_dir, monkeypatch):
+    """Task 0168: no share of a run's budget; the refused ones waiting on
+    their stack are read after the walk (run_unread), not between pairs."""
+    import enrich_descriptions
     import runstate
 
     monkeypatch.setattr(pipeline, "load_sources_config", lambda: _PAIRS_CONFIG)
-    seen = _quiet_top(monkeypatch)
+    _quiet_top(monkeypatch)
+    asked = {}
+
+    def fake_enrich(vacancies, **kwargs):
+        asked.update(kwargs, ids=set(vacancies))
+        return {"considered": 0}
+    monkeypatch.setattr(enrich_descriptions, "enrich", fake_enrich)
     entry = {"pairs": [[".NET", "Germany"]], "covered_to": "2026-12-07T01:00:00+00:00", "days": 1,
-             "errors": [], "records": [_linkedin_card(1)]}
+             "errors": [], "records": [_linkedin_card(n) for n in range(1, 4)]}
     with runstate.PipelineRun():
-        counts = pipeline.merge_linkedin_pairs([entry], pipeline.PairBudget(1, head=0, wanted=0), {})
-    assert "described" not in seen and counts["new"] == 1 and counts["covered"] == 1
+        counts = pipeline.merge_linkedin_pairs([entry], {})
+    assert len(asked["ids"]) == 3 and asked.get("limit") is None and asked["wanted"] is False
+    assert counts["new"] == 3 and counts["covered"] == 1
 
 
 def test_an_identity_without_linkedin_has_nothing_to_walk(isolated_data_dir, monkeypatch):
@@ -745,8 +745,10 @@ def test_the_rest_run_fetches_nothing(isolated_data_dir, monkeypatch):
     monkeypatch.setattr(pipeline, "FETCHERS", {"linkedin": lambda **_: pytest.fail("fetched")})
     monkeypatch.setattr(pipeline, "load_sources_config", lambda: [{"name": "linkedin"}])
     common.save_json_atomic(common.STATE_PATH, {"sources": {}, "linkedin_gap": True})
-    monkeypatch.setattr(pipeline, "finalize", lambda *_a, **_k: 1)
+    asked = {}
+    monkeypatch.setattr(pipeline, "finalize", lambda *_a, **k: asked.update(k) or 1)
     assert pipeline.run_rest()["new_vacancies"] == 0
+    assert asked["read_wanted"] is False, "the unread stack is the read after the rest's (task 0168)"
 
 
 
@@ -797,6 +799,10 @@ def test_the_unread_vacancies_are_the_ones_without_text_not_refused_not_closed()
         "no_link": {"id": "no_link", "computed": {"classification": "hot_lead"}},
     }
     assert sorted(v["id"] for v in pipeline.unread_vacancies(vacancies)) == ["low", "unread"]
+    # refused on the stack nobody read, a developer's title: read too (task 0168)
+    vacancies["refused_blind"] = {"id": "refused_blind", "url": "u",
+                                  "computed": {"classification": "rejected", "description_wanted": True}}
+    assert sorted(v["id"] for v in pipeline.unread_vacancies(vacancies)) == ["low", "refused_blind", "unread"]
 
 
 def test_the_unread_run_checks_reads_the_open_ones_rescores_and_records_a_rebuild(
