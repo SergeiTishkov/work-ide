@@ -161,11 +161,33 @@ Six experiments, two cycles of 10-minute blocks, 1 127 requests
   pages a minute for 1.5 s / 5 s, against 16.0 measured; for 1.5 s / 3 s it
   gives about 20.
 
+## The third probe (2026-12-08, 05:55-07:35 local, sharp)
+3 181 requests (`runs/linkedin_probe_2026-12-08_055505.jsonl`), two cycles:
+
+| strategy | session | pause / wait | pages/min | 429 share |
+|---|---|---|---|---|
+| session_fast | one session | 0.5 s / 3 s | 40.97, 41.32 | 0.124, 0.124 |
+| fast | new connection | 0.5 s / 3 s | 32.9, 29.87 | 0.171, 0.21 |
+| session3 | one session | 1.5 s / 3 s | 23.18, 23.13 | 0.166, 0.168 |
+| retry3 | new connection | 1.5 s / 3 s | 20.03, 16.84 | 0.209, 0.303 |
+| with_views | new connection | 1.5 s / 3 s, 3 vacancy pages a search page | 3.68, 3.68 | search 0.34-0.36, vacancy pages 0.34 |
+
+- One session (connection and cookies kept) met fewer 429s at either pace.
+- A quicker pace met fewer 429s, not more, at 0.5 s as at 1.5 s.
+- No drift inside a block or between the two cycles of session_fast.
+- 429s by data centre: prod-lor1 0.19, prod-ltx1 0.22, prod-lva1 0.22.
+- The walk started 07:35 with the second commit's waits (a new connection,
+  1.5 s, 3 s after a 429) read 11.7 pages a minute in its first 15 minutes,
+  0.45 of requests 429 (page depth 10-20 of forward deployed engineer).
+
 ## The change (2026-12-08)
 The pause between pages stays 1.5 s (the doubling pacer is gone); a 429 is
 waited out 3, 3, 5, 10, 20, 30, 60, then 120 s. The same for availability
 checks, which used the pacer and the waits. Expected: about 16-20 pages a
 minute against 1.7 of the walk of 2026-12-07.
+Then, after the third probe: search pages through one session for the
+process, 0.5 s apart (`SEARCH_PAUSE_SECONDS`); vacancy pages (descriptions,
+availability) keep 1.5 s (`PAUSE_SECONDS`), not measured faster.
 
 ## Implementation
 In outline:
@@ -203,6 +225,7 @@ In outline:
 - DONE - The third probe's strategies: a 3 s wait, a 0.5 s pace, a session (connection and cookies kept) against a new connection, the data centre of every answer; test
 - DONE - The pacer gone, short waits after a 429 (fetch_linkedin, availability); tests; docs/sources/linkedin.md "How the 429 behaves"
 - DONE - The probe's with_views: a search page, then its vacancy pages (/jobs/view/, as the description reader asks them) asked again after a 429; test
-- TO DO - The second probe (experiments) and the third; their numbers here
+- DONE - The second probe and the third; their numbers above
+- DONE - Search pages through one session, 0.5 s apart; test; docs
 - TO DO - The first walk with the new waits: pages a minute against the probe
 - TO DO - With the owner: the waits and the walk's order, from the numbers

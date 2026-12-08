@@ -119,9 +119,15 @@ MAX_PAGES = 100
 # brought more 429s, not fewer (7-10 s: 0.58, 1.5 s: 0.24); and a request 3 s
 # after a 429 went through in 0.94 of cases, as often as one after 30 s. A
 # walk with the old waits read about 1.7 pages a minute (2026-12-07, 846
-# requests); 1.5 s and 5 s read 16. So the pause stays PAUSE_SECONDS, and a
-# 429 is waited out briefly, longer only when 429s come in a row.
-PAUSE_SECONDS = 1.5     # between pages
+# requests); 1.5 s and 5 s read 16. So a 429 is waited out briefly, longer
+# only when 429s come in a row, and the pause does not grow.
+# The third probe (same night): one session for the walk, its connection and
+# cookies kept as a browser keeps them, against a new connection a request:
+# 0.12 of 429s against 0.17-0.21 at a 0.5 s pause, 0.17 against 0.21-0.30 at
+# 1.5 s. Session and 0.5 s read 41 pages a minute (two blocks of 10 minutes,
+# 50 minutes apart); a new connection and 1.5 s, 17-20.
+SEARCH_PAUSE_SECONDS = 0.5   # between search pages, through the walk's session
+PAUSE_SECONDS = 1.5     # between vacancy pages (descriptions, availability): not measured faster
 RATE_LIMIT_BACKOFF = (3, 3, 5, 10, 20, 30, 60, 120)   # the waits after a 429 or a dropped connection
 
 _CARD_RE = re.compile(r"<li>(.*?)</li>", re.S)
@@ -211,12 +217,25 @@ def search_url(keyword: str, location: str, start: int,
     return url
 
 
+_session = None
+
+
+def _search_session():
+    """The session search pages are asked through: one connection and its
+    cookies for the process, as a browser keeps them (task 0163: fewer
+    429s than a new connection a request)."""
+    global _session
+    if _session is None:
+        import requests
+
+        _session = requests.Session()
+    return _session
+
+
 def _fetch_page(keyword: str, location: str, start: int, timeout: int,
                 posted_within_days: Optional[int] = None):
-    import requests
-
-    resp = requests.get(search_url(keyword, location, start, posted_within_days),
-                        headers={"User-Agent": common.USER_AGENT}, timeout=timeout)
+    resp = _search_session().get(search_url(keyword, location, start, posted_within_days),
+                                 headers={"User-Agent": common.USER_AGENT}, timeout=timeout)
     resp.raise_for_status()
     return resp.text
 
@@ -568,7 +587,7 @@ class _Walk:
                 self.resume[(keyword, location)] = {"start": start, "seen": seen_here, "holes": holes,
                                                     "asked": asked_pages}
                 return False
-            time.sleep(PAUSE_SECONDS)
+            time.sleep(SEARCH_PAUSE_SECONDS)
 
             cards = _CARD_RE.findall(page_html)
             if not cards:

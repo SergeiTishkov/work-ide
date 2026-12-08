@@ -90,8 +90,10 @@ its days, or the median of the others; a page past a pair's estimate does
 not count on, and the pair's end spends what is left of it
 ("linkedin pages (estimated): 412/3 020 (13%) - pair 37/189: C# developer /
 Germany, page 3; ..."). The walk of 2026-12-07 read 3 021 pages over 126
-pairs in 7 days, a median of 16 a pair (`PAGES_PER_PAIR_GUESS`). The pause between pages is 1.5 seconds
-(`PAUSE_SECONDS`), after a 429 too (below, "How the 429 behaves"). The description reader
+pairs in 7 days, a median of 16 a pair (`PAGES_PER_PAIR_GUESS`). Search pages go through one session (`_search_session`: one
+connection and its cookies for the process, as a browser keeps them),
+0.5 seconds apart (`SEARCH_PAUSE_SECONDS`), after a 429 too (below, "How
+the 429 behaves"). The description reader
 (`tools/enrich_descriptions.py`) keeps 1.5 seconds between vacancy pages.
 
 **What each query brought.** A fetch from the pipeline or from
@@ -217,7 +219,20 @@ time. It is not a budget that quiet refills:
 Pages that went through, per minute: 1.5 s and 30 s waits (the old waits
 without the pacer) 5.5; 1.5 s and 5 s 16; 1 s and 3 s 16.8. The walk of
 2026-12-07 with the doubling pacer read 1.7 a minute (846 requests, 0.41 of
-them 429: the pause rose to 7-14 s, where 0.55-0.66 met a 429). Until task
+them 429: the pause rose to 7-14 s, where 0.55-0.66 met a 429). One session
+for all requests, against a new connection a request, met fewer 429s and
+let a quicker pace through (two 10-minute blocks of each, 05:55-07:35):
+
+| session | pause / wait after a 429 | pages a minute | 429 share |
+|---|---|---|---|
+| one session | 0.5 s / 3 s | 41.0-41.3 | 0.12 |
+| a new connection a request | 0.5 s / 3 s | 29.9-32.9 | 0.17-0.21 |
+| one session | 1.5 s / 3 s | 23.1-23.2 | 0.17 |
+| a new connection a request | 1.5 s / 3 s | 16.8-20.0 | 0.21-0.30 |
+
+Vacancy pages (`/jobs/view/`, what the description reader asks) met a 429
+in 0.34 of requests at 1.5 s and 3 s, a new connection a request; not
+measured with a session. Until task
 0163 the pause doubled after each 429 up to 12 s and the waits were 30, 60
 and 120 s.
 

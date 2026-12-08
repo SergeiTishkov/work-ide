@@ -641,7 +641,36 @@ def test_the_pages_after_a_429_keep_the_base_pause(monkeypatch):
     slept = _sleeps(monkeypatch, limited)
     fetch_linkedin.fetch(keywords=["C#"], locations=["UK"], enrich_limit=0)
     assert slept[0] == fetch_linkedin.RATE_LIMIT_BACKOFF[0], "the 429 is waited out first"
-    assert set(slept[1:]) == {fetch_linkedin.PAUSE_SECONDS}
+    assert set(slept[1:]) == {fetch_linkedin.SEARCH_PAUSE_SECONDS}
+
+
+def test_search_pages_go_through_one_session(monkeypatch):
+    """Task 0163: one session (its connection and cookies kept) met fewer
+    429s than a new connection a request."""
+    import requests
+
+    made, asked = [], []
+
+    class Resp:
+        status_code, text = 200, "<li>x</li>"
+
+        def raise_for_status(self):
+            pass
+
+    class FakeSession:
+        def __init__(self):
+            made.append(self)
+
+        def get(self, url, **kw):
+            asked.append((self, url))
+            return Resp()
+
+    monkeypatch.setattr(requests, "Session", FakeSession)
+    monkeypatch.setattr(fetch_linkedin, "_session", None)
+    fetch_linkedin._fetch_page("C#", "UK", 0, 5)
+    fetch_linkedin._fetch_page("C#", "UK", 10, 5)
+    assert len(made) == 1 and [s for s, _ in asked] == [made[0], made[0]]
+    assert "start=10" in asked[1][1]
 
 
 def test_what_each_query_brought_is_written_after_every_pair(monkeypatch, tmp_path):
