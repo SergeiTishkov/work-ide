@@ -3012,15 +3012,97 @@
     if (view.url) guarded(() => api.openExternal(view.url));
   }
 
+  // "Open the vacancy link" (the owner, 2026-12-08, task 0166): a click
+  // lists every copy of the posting, the shown one first, each with its
+  // site and location; a click on one opens it in the browser. Two clicks
+  // for one link, the owner's choice over a separate arrow beside it.
+  function linkSources(item) {
+    const view = viewOf(item);
+    const button = el('button', {
+      class: 'open', testid: 'btn-open', type: 'button', disabled: !view.url,
+      'aria-haspopup': 'menu', 'aria-expanded': 'false',
+    }, t('action.open'));
+    const menu = el('ul', {
+      class: 'dropdown-menu link-sources-menu', role: 'menu', testid: 'link-sources-menu', hidden: true,
+      onclick: (event) => event.stopPropagation(),
+    });
+    const box = el('span', { class: 'dropdown link-sources' }, button, menu);
+    function close() {
+      menu.hidden = true;
+      box.classList.remove('open');
+      button.setAttribute('aria-expanded', 'false');
+    }
+    box.closeDropdown = close;
+    button.addEventListener('click', (event) => {
+      event.stopPropagation();
+      if (!menu.hidden) {
+        close();
+        return;
+      }
+      guarded(async () => {
+        let sources = [];
+        try {
+          sources = await api.vacancySources(state.active, item.id);
+        } catch {
+          sources = [];   // the shown link alone, below
+        }
+        if (!sources.length) sources = [{ id: item.id, copy: false, source: view.source, url: view.url }];
+        menu.replaceChildren(...sources.map((source) => sourceRow(source, close)));
+        closeDropdowns(box);
+        menu.hidden = false;
+        box.classList.add('open');
+        button.setAttribute('aria-expanded', 'true');
+        const first = menu.querySelector('button:not(:disabled)');
+        if (first) first.focus();
+      });
+    });
+    box.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && !menu.hidden) {
+        event.stopPropagation();
+        close();
+        button.focus();
+      }
+    });
+    return box;
+  }
+
+  // The site a copy's link goes to: its host, which tells an ATS board's
+  // apart; the board's name when the link has none.
+  function sourceSite(source) {
+    try {
+      return new URL(source.url).hostname.replace(/^www\./, '');
+    } catch {
+      return source.site || source.source || '?';
+    }
+  }
+
+  // One copy in the list: its site, its location, and what is known of it.
+  // A copy's link is not checked (tools/link_check.py skips copies).
+  function sourceRow(source, close) {
+    const marks = [];
+    if (!source.copy) marks.push(t('sources.this_card'));
+    if (source.paid) marks.push(t('sources.paid'));
+    if (source.linkStatus === 'dead') marks.push(t('sources.closed'));
+    else if (source.copy) marks.push(t('sources.not_checked'));
+    return el('li', { role: 'none' }, el('button', {
+      type: 'button', role: 'menuitem', class: 'source-item', testid: `link-source-${source.id}`,
+      disabled: !source.url, title: source.url || null,
+      onclick: () => {
+        close();
+        if (source.url) guarded(() => api.openExternal(source.url));
+      },
+    }, el('span', { class: 'source-name' }, sourceSite(source)),
+    source.location && el('span', { class: 'source-location' }, source.location),
+    marks.length > 0 && el('span', { class: 'source-marks' }, marks.join(' · '))));
+  }
+
   // "Open", and beside it a small "Copy URL" (the owner, 2026-10-04: the link
   // is sometimes wanted elsewhere). The copy says so on the button for a
   // moment, since nothing else on screen changes.
   function openButton(item) {
     const view = viewOf(item);
     return [
-      el('button', {
-        class: 'open', testid: 'btn-open', disabled: !view.url, onclick: () => openLink(view),
-      }, t('action.open')),
+      linkSources(item),
       el('button', {
         class: 'copy', testid: 'btn-copy-url', disabled: !view.url,
         onclick: (event) => copyLink(view, event.currentTarget),

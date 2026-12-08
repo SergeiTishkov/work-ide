@@ -82,6 +82,7 @@ CATALOGUES = {
         "needs a manual check": "требует ручной проверки",
         "the link could not be verified conclusively":
             "ссылку не удалось однозначно проверить",
+        "the text is from the same posting on": "текст взят из той же вакансии на",
         "employees": "сотрудников",
         "founded": "основана",
         "years old": "лет",

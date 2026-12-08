@@ -170,6 +170,8 @@ def mark_duplicates(vacancies: dict, tick=None) -> int:
     best-filled copy (_filled); the rest get a
     top-level "duplicate_of" field and drop out of the report, the description
     fetch, the link check and the AI read: only the canonical is worked on.
+    A canonical with no text reads its group's (borrow_group_texts, and the
+    description fetch reads a copy's page for it; task 0166).
 
     The owner, 2026-10-24 (task 0096): "pick the best-filled one and work
     with it alone, whatever happens: a rescore, the AI, a stretch". Until then
@@ -226,6 +228,59 @@ def mark_duplicates(vacancies: dict, tick=None) -> int:
             vacancies[vid]["duplicate_of"] = canonical
             marked += 1
     return marked
+
+
+def screened_ids() -> frozenset:
+    """The vacancies the screening model answered for any identity: their
+    text is not changed by borrow_group_texts (task 0166)."""
+    with db.session() as conn:
+        return frozenset(row[0] for row in conn.execute("SELECT DISTINCT vacancy_id FROM ai_screens"))
+
+
+def borrow_group_texts(vacancies: dict, answered: frozenset = frozenset()) -> list:
+    """A kept copy with no text to read takes the longest text of its
+    near-duplicate group; returns the ids of those that took one. Run after
+    mark_duplicates. The owner, 2026-12-08 (task 0166): "'no description'
+    has to be checked on every vacancy of the group".
+
+    Measured that day, SHARP: in 93 groups the kept copy had no text of
+    TEXT_READ_MIN_CHARS and another copy had one; 88 of the 93 were
+    rejected, 43 only for what the text would say ("no description yet",
+    "never states this is remote"). The kept copy was mostly LinkedIn (its
+    page not read), the copy with the text mostly We Work Remotely: the free
+    board is kept before the text (task 0130). A group is one posting: in
+    400 sampled groups with two texts, 361 matched at 0.9 or more.
+
+    The text goes into the kept copy's own `description_text`, with
+    `description_from` ({id, source, url} of the copy) to say whose it is;
+    a short text of its own is kept as `description_text_own`. So every
+    reader of the text (the scorer, the model, the card) takes it. Not for
+    a vacancy in `answered` (screened_ids): a new text sends it to the
+    model again, which waits for the owner's yes (task 0103)."""
+    copies: dict = {}
+    for vid, v in vacancies.items():
+        if v.get("duplicate_of"):
+            copies.setdefault(v["duplicate_of"], []).append(vid)
+    took = []
+    for canonical, group in copies.items():
+        record = vacancies.get(canonical)
+        if record is None or canonical in answered:
+            continue
+        donor = (record.get("description_from") or {}).get("id")
+        own = record.get("description_text") or ""
+        if len(own) >= score.TEXT_READ_MIN_CHARS and not donor:
+            continue
+        best = max(group, key=lambda vid: (len(vacancies[vid].get("description_text") or ""), vid))
+        text = vacancies[best].get("description_text") or ""
+        if len(text) < score.TEXT_READ_MIN_CHARS or (best == donor and text == own):
+            continue
+        if own and not donor:
+            record["description_text_own"] = own
+        record["description_text"] = text
+        record["description_from"] = {"id": best, "source": vacancies[best].get("source"),
+                                      "url": vacancies[best].get("url")}
+        took.append(canonical)
+    return took
 
 
 def build_companies_from_vacancies(vacancies: dict, previous_companies: Optional[dict] = None,

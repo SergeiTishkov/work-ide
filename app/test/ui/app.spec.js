@@ -832,17 +832,79 @@ test('every row shows when it was posted and when we first downloaded it', async
     .toHaveText(en['row.posted_on'].replace('{date}', en['row.date_unknown']));
 });
 
-test('"Open the vacancy link" hands the URL to the system browser, marked or not', async ({ page }) => {
+test('"Open the vacancy link" lists the link, and a click on it hands it to the system browser, marked or not', async ({ page }) => {
   await open(page);
-  const button = byId(page, 'a1').getByTestId('btn-open');
+  const row = byId(page, 'a1');
+  const button = row.getByTestId('btn-open');
   await expect(button).toHaveText(en['action.open']);
   await button.click();
+  expect(await calls(page, 'openExternal')).toEqual([]);   // the first click lists
+  expect(await calls(page, 'vacancySources')).toEqual([['sharp', 'a1']]);
+  const menu = row.getByTestId('link-sources-menu');
+  await expect(menu).toBeVisible();
+  await expect(menu.getByRole('menuitem')).toHaveCount(1);   // no copies: its own link
+  await expect(row.getByTestId('link-source-a1')).toContainText('example.test');
+  await expect(row.getByTestId('link-source-a1')).toContainText(en['sources.this_card']);
+  await row.getByTestId('link-source-a1').click();
   expect(await calls(page, 'openExternal')).toEqual([['https://example.test/a1']]);
+  await expect(menu).toBeHidden();
   expect(await calls(page, 'setFeedback')).toEqual([]);   // opening is not an answer
 
   await choose(page, 'filter', 'bugged');
   await byId(page, 'x1').getByTestId('btn-open').click();
+  await byId(page, 'x1').getByTestId('link-source-x1').click();
   expect((await calls(page, 'openExternal')).at(-1)).toEqual(['https://example.test/x1']);
+});
+
+test('"Open the vacancy link" lists every copy of the posting with its site and location (task 0166)', async ({ page }) => {
+  await open(page, {
+    ...standardFixture(),
+    vacancySources: {
+      a1: [
+        { id: 'a1', copy: false, source: 'linkedin', site: 'linkedin.com', paid: false,
+          url: 'https://www.linkedin.com/jobs/view/1', location: 'New York, NY', linkStatus: 'alive' },
+        { id: 'w1', copy: true, source: 'weworkremotely', site: 'weworkremotely.com', paid: true,
+          url: 'https://weworkremotely.com/remote-jobs/carrot', location: 'Anywhere in the World', linkStatus: null },
+        { id: 'g1', copy: true, source: 'ats', site: 'greenhouse.io, lever.co', paid: false,
+          url: 'https://boards.greenhouse.io/carrot/1', location: 'Toronto', linkStatus: 'dead' },
+        { id: 'n1', copy: true, source: 'rss_boards', paid: false, url: null, location: null, linkStatus: null },
+      ],
+    },
+  });
+  const row = byId(page, 'a1');
+  await row.getByTestId('btn-open').click();
+  const items = row.getByTestId('link-sources-menu').getByRole('menuitem');
+  await expect(items).toHaveCount(4);
+  await expect(items.nth(0)).toHaveText(['linkedin.com', 'New York, NY', en['sources.this_card']].join(''));
+  await expect(items.nth(1)).toContainText('weworkremotely.com');
+  await expect(items.nth(1)).toContainText('Anywhere in the World');
+  await expect(items.nth(1)).toContainText(`${en['sources.paid']} · ${en['sources.not_checked']}`);
+  await expect(items.nth(2)).toContainText('boards.greenhouse.io');   // the link's host, not the board's sites
+  await expect(items.nth(2)).toContainText(en['sources.closed']);
+  await expect(items.nth(3)).toBeDisabled();   // no link to open
+  await items.nth(1).click();
+  expect(await calls(page, 'openExternal')).toEqual([['https://weworkremotely.com/remote-jobs/carrot']]);
+
+  // a second click on the button, Escape and a click elsewhere close it
+  await row.getByTestId('btn-open').click();
+  await expect(row.getByTestId('link-sources-menu')).toBeVisible();
+  await row.getByTestId('btn-open').click();
+  await expect(row.getByTestId('link-sources-menu')).toBeHidden();
+  await row.getByTestId('btn-open').click();
+  await page.keyboard.press('Escape');
+  await expect(row.getByTestId('link-sources-menu')).toBeHidden();
+  await row.getByTestId('btn-open').click();
+  await page.locator('body').click({ position: { x: 2, y: 2 } });
+  await expect(row.getByTestId('link-sources-menu')).toBeHidden();
+  expect(await calls(page, 'openExternal')).toHaveLength(1);
+});
+
+test('"Open the vacancy link" lists the own link of the card when the base cannot answer', async ({ page }) => {
+  await open(page, { ...standardFixture(), failSources: true });
+  const row = byId(page, 'a1');
+  await row.getByTestId('btn-open').click();
+  await row.getByTestId('link-source-a1').click();
+  expect(await calls(page, 'openExternal')).toEqual([['https://example.test/a1']]);
 });
 
 test('a pipeline run going anywhere spins the menu button, shows in the menu and on the tab, then clears', async ({ page }) => {

@@ -507,6 +507,18 @@ def ai_check_stage(vacancies: dict, state: dict, limit: Optional[int] = None,
     return bool(stats.get("screened"))
 
 
+def duplicates_stage(vacancies: dict, criteria: dict, profile: dict, companies: dict) -> None:
+    """Near-duplicates marked (kb.mark_duplicates); a kept copy with no text
+    takes its group's (kb.borrow_group_texts, task 0166) and is rescored
+    with it."""
+    with progress.stage("mark near-duplicates") as st:
+        marked = kb.mark_duplicates(vacancies, tick=progress.Progress(len(vacancies), "duplicates"))
+        took = kb.borrow_group_texts(vacancies, kb.screened_ids())
+        if took:
+            rescore_all({vid: vacancies[vid] for vid in took}, criteria, profile, companies)
+        st.note = f"{marked} marked, {len(took)} took a copy's text"
+
+
 def finalize(vacancies: dict, prev_companies: dict, state: dict,
              selection_kind: str = "run",
              description_classes=enrich_descriptions.HEAD_CLASSES) -> int:
@@ -521,8 +533,7 @@ def finalize(vacancies: dict, prev_companies: dict, state: dict,
     # prev_companies holds the reputation gathered so far — it is passed into
     # scoring before companies.json is rebuilt.
     _rescore_stage(vacancies, criteria, profile, prev_companies, "current criteria")
-    with progress.stage("mark near-duplicates") as st:
-        st.note = f"{kb.mark_duplicates(vacancies, tick=progress.Progress(len(vacancies), 'duplicates'))} marked"
+    duplicates_stage(vacancies, criteria, profile, prev_companies)
     with progress.stage("check links") as st:
         keep = Keeper()
         link_stats = link_check.check_links(vacancies, on_done=keep)
@@ -557,6 +568,8 @@ def finalize(vacancies: dict, prev_companies: dict, state: dict,
     except Exception as exc:  # noqa: BLE001 — a description must not kill the cycle
         state["last_description_enrich"] = {"error": f"{type(exc).__name__}: {exc}"}
     else:
+        # A page read for a copy gives its text to the kept copy (task 0166).
+        kb.borrow_group_texts(vacancies, kb.screened_ids())
         # Rescore: the gates now have text they did not have.
         _rescore_stage(vacancies, criteria, profile, prev_companies, "with the new descriptions")
 
@@ -1008,8 +1021,7 @@ def process_top(vacancies: dict, prev_companies: dict, state: dict, criteria: di
         with progress.stage(f"rescore the top, with the AI check ({progress.number(len(top))} vacancies)"):
             rescore_all(top, criteria, profile, prev_companies)
 
-    with progress.stage("mark near-duplicates") as st:
-        st.note = f"{kb.mark_duplicates(vacancies, tick=progress.Progress(len(vacancies), 'duplicates'))} marked"
+    duplicates_stage(vacancies, criteria, profile, prev_companies)
     with progress.stage("check links of the top") as st:
         state["last_link_check"] = link_check.check_links(top_subset(vacancies))
         st.note = _stats_note(state["last_link_check"])
@@ -1461,9 +1473,9 @@ def run_rescore() -> dict:
     no link checked, no page read. What rose into the classes the AI reads
     is queued for its first read by the save (queue_ai_read)."""
     vacancies, companies, state = _load()
-    _rescore_stage(vacancies, score.load_criteria(), score.load_profile(), companies, "by hand")
-    with progress.stage("mark near-duplicates") as st:
-        st.note = f"{kb.mark_duplicates(vacancies, tick=progress.Progress(len(vacancies), 'duplicates'))} marked"
+    criteria, profile = score.load_criteria(), score.load_profile()
+    _rescore_stage(vacancies, criteria, profile, companies, "by hand")
+    duplicates_stage(vacancies, criteria, profile, companies)
     selection_id = _save_and_select(vacancies, companies, state, "rebuild")
     return {"new_vacancies": 0, "total_in_kb": len(vacancies), "selection_id": selection_id,
             "waiting_for_ai": unscreened_count(vacancies),

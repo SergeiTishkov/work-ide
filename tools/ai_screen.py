@@ -137,6 +137,9 @@ def message(record: dict) -> str:
         "salary": record.get("salary_raw"),
         "workplace type the board declares": record.get("workplace_type"),
         "employment types": record.get("employment_types"),
+        # The text of the same posting on another board (task 0166); absent,
+        # the line is left out and the hash stays as it was.
+        "text from the same posting on the board": (record.get("description_from") or {}).get("source"),
     }
     lines = [f"{k}: {v}" for k, v in facts.items() if v not in (None, "", [])]
     text = _text(record)

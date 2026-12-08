@@ -445,6 +445,21 @@ class Store {
     return Boolean(on);
   }
 
+  // [{ id, copy, source, site, paid, url, location, linkStatus }]: every
+  // copy of one posting, the shown one first (task 0166): "Open the vacancy
+  // link" lists them.
+  vacancySources(identity, vacancyId) {
+    const db = this.connection(identity);
+    if (!db) return [];
+    const sites = this.sourceSites(db);
+    const paid = this.paidSources(db);
+    return db.prepare(this.queries.vacancy_sources).all({ identity, id: vacancyId }).map((r) => ({
+      id: r.id, copy: r.copy === 1, source: r.source, site: sites[r.source] || null,
+      paid: paid.has(r.source), url: r.url || null, location: r.location || null,
+      linkStatus: r.link_status || null,
+    }));
+  }
+
   // --- the application funnel (renderer/funnel.js decides, this writes) ---
 
   record(identity, vacancyId) {

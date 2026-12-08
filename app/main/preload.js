@@ -31,6 +31,8 @@ contextBridge.exposeInMainWorld('api', {
   cleanup: (identity, filters, dryRun) => call('cleanup', identity, filters, Boolean(dryRun)),
   setFeedback: (identity, id, status, reason) => call('set-feedback', identity, id, status, reason ?? null),
   setStar: (identity, id, on) => call('set-star', identity, id, Boolean(on)),
+  // [{ id, copy, source, site, paid, url, location, linkStatus }]: the posting's copies (task 0166)
+  vacancySources: (identity, id) => call('vacancy-sources', identity, id),
   advance: (identity, id, step, comment) => call('advance', identity, id, step, comment ?? ''),
   stepBack: (identity, id) => call('step-back', identity, id),
   editComment: (identity, id, kind, index, text) => call('edit-comment', identity, id, kind, index ?? null, text ?? ''),

@@ -295,3 +295,72 @@ def test_merge_vacancy_keeps_every_search_that_ever_found_it(isolated_data_dir):
     assert vacancies["vac-1"]["found_by"] == ["C# @ Israel", ".NET @ Israel", "C# @ Cyprus"]
     kb.merge_vacancy(vacancies, make_normalized(), DUMMY_COMPUTED)
     assert len(vacancies["vac-1"]["found_by"]) == 3
+
+
+# --- task 0166: the kept copy takes its group's text --------------------------
+
+def test_a_kept_copy_with_no_text_takes_the_longest_text_of_its_group(isolated_data_dir):
+    # measured 2026-12-08: a LinkedIn card kept (the free board, task 0130),
+    # its We Work Remotely twin with the text, rejected for "no description"
+    vacancies = {}
+    card = _copy(vacancies, "1", text="", source="linkedin", url="https://www.linkedin.com/jobs/view/1")
+    wwr = _copy(vacancies, "2", text="Headquarters: Remote. " + "x" * 900, source="weworkremotely",
+                url="https://weworkremotely.com/remote-jobs/1")
+    short = _copy(vacancies, "3", text="x" * 650, source="remoteok")
+    kb.mark_duplicates(vacancies)
+    assert vacancies[card].get("duplicate_of") is None
+    assert kb.borrow_group_texts(vacancies) == [card]
+    assert vacancies[card]["description_text"] == vacancies[wwr]["description_text"]
+    assert vacancies[card]["description_from"] == {
+        "id": wwr, "source": "weworkremotely", "url": "https://weworkremotely.com/remote-jobs/1"}
+    assert "description_text_own" not in vacancies[card]
+    assert "description_from" not in vacancies[short] and "description_from" not in vacancies[wwr]
+    # again: nothing changes, and the kept copy stays the kept one
+    kb.mark_duplicates(vacancies)
+    assert vacancies[card].get("duplicate_of") is None
+    assert kb.borrow_group_texts(vacancies) == []
+
+
+def test_a_short_text_of_its_own_is_kept_aside_and_a_read_one_is_left(isolated_data_dir):
+    vacancies = {}
+    snippet = _copy(vacancies, "1", text="A short card.", source="linkedin")
+    _copy(vacancies, "2", text="y" * 900, source="weworkremotely")
+    kb.mark_duplicates(vacancies)
+    assert kb.borrow_group_texts(vacancies) == [snippet]
+    assert vacancies[snippet]["description_text_own"] == "A short card."
+
+    vacancies = {}
+    read = _copy(vacancies, "1", text="z" * 700, source="linkedin")
+    _copy(vacancies, "2", text="y" * 5000, source="weworkremotely")
+    kb.mark_duplicates(vacancies)
+    assert kb.borrow_group_texts(vacancies) == []
+    assert vacancies[read]["description_text"] == "z" * 700
+
+
+def test_no_text_is_borrowed_when_no_copy_has_one_to_read(isolated_data_dir):
+    vacancies = {}
+    card = _copy(vacancies, "1", text="", source="linkedin")
+    _copy(vacancies, "2", text="x" * 300, source="weworkremotely")
+    kb.mark_duplicates(vacancies)
+    assert kb.borrow_group_texts(vacancies) == []
+    assert vacancies[card]["description_text"] == ""
+
+
+def test_a_vacancy_the_model_answered_keeps_its_text(isolated_data_dir):
+    # a new text sends it to the model again: that waits for the owner's yes (task 0103)
+    vacancies = {}
+    card = _copy(vacancies, "1", text="", source="linkedin")
+    _copy(vacancies, "2", text="x" * 900, source="weworkremotely")
+    kb.mark_duplicates(vacancies)
+    assert kb.borrow_group_texts(vacancies, answered=frozenset({card})) == []
+    assert vacancies[card]["description_text"] == ""
+
+
+def test_screened_ids_are_the_answered_vacancies_of_every_identity(isolated_data_dir):
+    import db
+
+    with db.session() as conn:
+        for identity, vid in (("a", "v1"), ("b", "v1"), ("b", "v2")):
+            conn.execute("INSERT INTO ai_screens (identity_id, vacancy_id, text_hash, brief_hash, result, "
+                         "screened_at) VALUES (?, ?, 'h', 'b', '{}', '2026-12-08')", (identity, vid))
+    assert kb.screened_ids() == frozenset({"v1", "v2"})

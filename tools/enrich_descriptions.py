@@ -313,9 +313,38 @@ def _reader_for(source: str):
     return None
 
 
+def _group_copies(vacancies: dict) -> dict:
+    """{kept copy's id: [its near-duplicates' ids]} (kb.mark_duplicates)."""
+    copies: dict = {}
+    for key, record in vacancies.items():
+        if record.get("duplicate_of"):
+            copies.setdefault(record["duplicate_of"], []).append(key)
+    return copies
+
+
+def _page_to_read(key: str, vacancies: dict, copies: dict) -> Optional[str]:
+    """The page to read for a kept copy: its own, else one of its group's
+    copies (task 0166: the owner, 2026-12-08, "'no description' has to be
+    checked on every vacancy of the group"); kb.borrow_group_texts then
+    gives the copy's text to the kept one. Measured that day, SHARP: in 38
+    groups with no text anywhere the kept copy's board had no reader and a
+    copy's had. None when no page of the group can be read now.
+
+    No reader, no request: sending the wrong parser at a page wastes a
+    request AND marks the vacancy as tried, which is worse than leaving it
+    alone. See READABLE_SOURCES."""
+    for candidate in [key] + sorted(copies.get(key, ())):
+        record = vacancies[candidate]
+        if (record.get("url") and record.get("source") in READABLE_SOURCES
+                and not _attempted_recently(record)):
+            return candidate
+    return None
+
+
 def worklist(vacancies: dict, classes=HEAD_CLASSES, limit: Optional[int] = None,
              need_employment_types: bool = False) -> list:
-    """Shortlist vacancies with no description and no recent attempt.
+    """Shortlist vacancies with no description and no recent attempt; for a
+    kept copy whose own page cannot be read, a copy's (_page_to_read).
 
     With `need_employment_types`, also those that HAVE a description but no
     stated engagement. A search that asks about hours (an `engagement_fit`
@@ -328,6 +357,7 @@ def worklist(vacancies: dict, classes=HEAD_CLASSES, limit: Optional[int] = None,
     vacancies a person is least likely to reach.
     """
     todo = []
+    copies = _group_copies(vacancies)
     for key, record in vacancies.items():
         if record.get("duplicate_of"):
             continue
@@ -335,19 +365,14 @@ def worklist(vacancies: dict, classes=HEAD_CLASSES, limit: Optional[int] = None,
         wants_type = need_employment_types and not record.get("employment_types")
         if has_text and not wants_type:
             continue
-        if not record.get("url"):
-            continue
         computed = record.get("computed") or {}
         if computed.get("classification") not in classes:
             continue
-        # No reader, no request. Sending the wrong parser at a page wastes a
-        # request AND marks the vacancy as tried, which is worse than leaving
-        # it alone. See READABLE_SOURCES.
-        if record.get("source") not in READABLE_SOURCES:
-            continue
-        if _attempted_recently(record):
-            continue
-        todo.append((computed.get("score") or 0, key))
+        # The engagement is the kept copy's own fact: only its page. A
+        # missing text is the group's: a copy's page gives it too.
+        page = _page_to_read(key, vacancies, copies if not has_text else {})
+        if page is not None:
+            todo.append((computed.get("score") or 0, page))
     todo.sort(reverse=True)
     keys = [key for _, key in todo]
     return keys[:limit] if limit else keys
@@ -357,16 +382,17 @@ def wanted_worklist(vacancies: dict, limit: Optional[int] = WANTED_LIMIT) -> lis
     """Vacancies whose verdict waits on their description (see WANTED_LIMIT),
     newest first."""
     todo = []
+    copies = _group_copies(vacancies)
     for key, record in vacancies.items():
-        if record.get("duplicate_of") or not record.get("url"):
+        if record.get("duplicate_of"):
             continue
         if not (record.get("computed") or {}).get("description_wanted"):
             continue
         if (record.get("description_text") or "").strip():
             continue
-        if record.get("source") not in READABLE_SOURCES or _attempted_recently(record):
-            continue
-        todo.append((str(record.get("first_seen") or ""), key))
+        page = _page_to_read(key, vacancies, copies)
+        if page is not None:
+            todo.append((str(record.get("first_seen") or ""), page))
     todo.sort(reverse=True)
     keys = [key for _, key in todo]
     return keys[:limit] if limit else keys

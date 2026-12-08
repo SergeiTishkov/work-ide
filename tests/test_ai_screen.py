@@ -267,6 +267,14 @@ def test_the_boards_remote_from_reaches_the_model():
         "a record without it reads, and hashes, as before"
 
 
+def test_a_text_borrowed_from_a_copy_names_its_board_to_the_model():
+    """Task 0166: the kept LinkedIn card reads its We Work Remotely twin's
+    text; the model is told whose text it is."""
+    record = {**_record(), "description_from": {"id": "w1", "source": "weworkremotely", "url": "https://w/1"}}
+    assert "text from the same posting on the board: weworkremotely" in ai_screen.message(record)
+    assert "text from the same posting" not in ai_screen.message(_record()), "absent: as before"
+
+
 def test_the_persons_languages_come_from_the_profile():
     profile = {"owner": {"languages": ["English", "Russian (native)", {"name": "German"}, "english"]}}
     assert ai_screen.person_languages(profile) == ["english", "russian", "german"]

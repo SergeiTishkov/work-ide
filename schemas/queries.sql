@@ -418,6 +418,23 @@ JOIN vacancies v ON v.id = vi.vacancy_id
 WHERE vi.identity_id = :identity AND vi.duplicate_of IS NULL
 GROUP BY source;
 
+-- name: vacancy_sources
+-- "Open the vacancy link" (task 0166): every copy of one posting the
+-- identity holds, the shown one first, then its near-duplicates
+-- (kb.mark_duplicates) by board. A copy's link is not link-checked
+-- (tools/link_check.py skips copies): link_status is null for it unless a
+-- read of its page found it closed.
+SELECT vi.vacancy_id AS id,
+       vi.duplicate_of IS NOT NULL AS copy,
+       json_extract(v.data, '$.source') AS source,
+       json_extract(v.data, '$.url') AS url,
+       json_extract(v.data, '$.location_raw') AS location,
+       json_extract(v.data, '$.link_check.status') AS link_status
+FROM vacancy_identity vi
+JOIN vacancies v ON v.id = vi.vacancy_id
+WHERE vi.identity_id = :identity AND (vi.vacancy_id = :id OR vi.duplicate_of = :id)
+ORDER BY copy, source, vi.vacancy_id;
+
 -- name: pipeline_running
 -- The latest run still marked running, of any identity: the base is shared,
 -- so one run at a time (tools/runstate.py). Whether it is really alive is

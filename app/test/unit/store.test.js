@@ -87,6 +87,42 @@ test('a starred vacancy is listed under "starred" from any collection and market
   store.closeAll();
 });
 
+// "Open the vacancy link" (task 0166): the posting's copies, the shown one first.
+test('the sources of a vacancy: the shown copy first, then its near-duplicates by board', () => {
+  const file = createDatabase(path.join(tempDir(), 'test.sqlite'), {
+    vacancies: [
+      { id: 'h1', score: 50, class: 'hot_lead' },
+      { id: 'w1', score: 50, class: 'hot_lead', source: 'weworkremotely' },
+      { id: 'a1', score: 50, class: 'hot_lead', source: 'ats' },
+      { id: 'x1', score: 50, class: 'hot_lead' },
+    ],
+    segments: [{ slug: 'full', name: 'Everything', isDefault: true, everything: true }],
+    selections: [{ kind: 'run', items: ['h1'] }],
+  });
+  const raw = new DatabaseSync(file);
+  raw.prepare("UPDATE vacancy_identity SET duplicate_of = 'h1' WHERE vacancy_id IN ('w1', 'a1')").run();
+  raw.prepare("UPDATE vacancies SET data = json_set(data, '$.url', 'https://www.linkedin.com/jobs/view/1', "
+    + "'$.location_raw', 'New York, NY', '$.link_check', json('{\"status\": \"alive\"}')) WHERE id = 'h1'").run();
+  raw.prepare("UPDATE vacancies SET data = json_set(data, '$.url', 'https://weworkremotely.com/x', "
+    + "'$.location_raw', 'Anywhere in the World') WHERE id = 'w1'").run();
+  raw.prepare("UPDATE vacancies SET data = json_set(data, '$.link_check', json('{\"status\": \"dead\"}')) WHERE id = 'a1'").run();
+  raw.prepare("INSERT INTO meta (key, value) VALUES ('source_sites', ?), ('paid_sources', ?)")
+    .run(JSON.stringify({ weworkremotely: 'weworkremotely.com', linkedin: 'linkedin.com' }), '["weworkremotely"]');
+  raw.close();
+  const store = new Store({ schemaDir: SCHEMA_DIR, databasePathOf: (p) => (p === 'test' ? file : null) });
+  assert.deepEqual(store.vacancySources('test', 'h1'), [
+    { id: 'h1', copy: false, source: 'linkedin', site: 'linkedin.com', paid: false,
+      url: 'https://www.linkedin.com/jobs/view/1', location: 'New York, NY', linkStatus: 'alive' },
+    { id: 'a1', copy: true, source: 'ats', site: null, paid: false, url: null, location: null, linkStatus: 'dead' },
+    { id: 'w1', copy: true, source: 'weworkremotely', site: 'weworkremotely.com', paid: true,
+      url: 'https://weworkremotely.com/x', location: 'Anywhere in the World', linkStatus: null },
+  ]);
+  assert.deepEqual(store.vacancySources('test', 'x1').map((s) => s.id), ['x1']);   // no copies
+  assert.deepEqual(store.vacancySources('test', 'nope'), []);
+  assert.deepEqual(store.vacancySources('other', 'h1'), []);   // no base for the identity
+  store.closeAll();
+});
+
 test('segments of the latest selection, default marked', () => {
   const { store } = setup();
   const data = store.segments('test');

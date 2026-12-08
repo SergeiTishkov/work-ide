@@ -33,22 +33,27 @@ link-checked and not read by the AI. Measured on the base 2026-12-08:
 ## Implementation
 - The kept copy stays the one kb._filled chooses (0130 unchanged: the free
   board is where to apply).
-- "No description" is decided on the group: when the kept copy has no text to
-  read, the AI reads the group's best text, and the card says which source the
-  text comes from. When no copy has a text, the description fetch takes the
-  group's other copies too (today it skips every copy).
-- "Open the vacancy link" keeps its text; when the group has other copies, a
-  click opens a list below it with every source: the kept copy first, then
-  each copy with its board and location. A copy's link is not link-checked
-  (the check skips copies); the list says so, or the check takes the copies
-  of the shown vacancies. To decide during the work: whether the button opens
-  the kept copy on click and the list from a separate arrow, so the usual
-  open stays one click.
+- "No description" is decided on the group (kb.borrow_group_texts, after
+  mark_duplicates): a kept copy with no text of TEXT_READ_MIN_CHARS takes the
+  group's longest text into its own description_text, with description_from
+  ({id, source, url} of the copy); a short own text is kept as
+  description_text_own. The scorer, the model (told the board) and the card
+  (a line "the text is from the same posting on <board>") read it. Not for a
+  vacancy the model answered for any identity (kb.screened_ids): the new text
+  would send it to the model again, which waits for the owner's yes.
+- The description fetch reads a copy's page when the kept copy's cannot be
+  read (no reader for its board, tried lately); the borrowing then gives the
+  text to the kept copy. The engagement stays the kept copy's own page.
+- "Open the vacancy link" keeps its text; a click lists every copy below it
+  (schemas/queries.sql vacancy_sources): the kept copy first, then each copy
+  by board, with its site (the link's host), location, "paid board", and
+  "closed" or "link not checked" (the link check skips copies). A click on
+  one opens it. The owner, 2026-12-08: two clicks, no separate arrow.
 - Not done: choosing the kept copy by its location field or by the group's
   countries (the measures above).
 
 ## Items
-- TODO - the AI reads the group's best text when the kept copy has none; the card names the text's source
-- TODO - the description fetch takes a group's copies when no copy has a text
-- TODO - "Open the vacancy link" lists every source of the group
-- TODO - re-read the 43 rejected only for missing text: only after the owner's explicit yes
+- DONE - the kept copy with no text takes the group's longest text; the model is told the board, the card names it
+- DONE - the description fetch reads a copy's page when the kept copy's cannot be read
+- DONE - "Open the vacancy link" lists every copy of the posting
+- TO DO - the kept copies the model already answered take the group's text and are read again: only after the owner's explicit yes

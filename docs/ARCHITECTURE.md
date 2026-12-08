@@ -1686,6 +1686,37 @@ current status only (the applied comment for every status of the funnel):
 `reason`; `feedback.py applied --off-status include|only` reads the others
 when the owner asks for them (CLAUDE.md, "A person's text counts for the
 status it was written for").
+### A near-duplicate group: read through its best text, opened through any copy (2026-12-08, task 0166)
+The owner: "'no description' has to be checked on every vacancy of the
+group", and "Open the vacancy link" lists the group's sources. Measured for
+SHARP that day: in 93 groups the kept copy (`kb._filled`, the free board
+first) had no text of `score.TEXT_READ_MIN_CHARS` and another copy had one;
+88 were rejected, 43 only for what the text would say ("no description
+yet", "never states this is remote"). The kept copy was mostly a LinkedIn
+card whose page was not read, the text mostly on the We Work Remotely twin.
+A group is one posting: in 400 sampled groups with two texts, 361 matched at
+0.9 or more, 393 at 0.7.
+
+- `kb.borrow_group_texts`, after `mark_duplicates`: such a kept copy takes
+  the group's longest text into its own `description_text`, with
+  `description_from` naming the copy, so the scorer, the model (told the
+  board, `ai_screen.message`) and the card (a 📄 line) all read it. A short
+  own text is kept as `description_text_own`. Not for a vacancy the model
+  answered for any identity (`kb.screened_ids`): the new text would send it
+  to the model again, which waits for the owner's yes (task 0103).
+- `enrich_descriptions`: a kept copy with no text whose page cannot be read
+  (no reader for its board, tried lately) is read through a copy whose page
+  can; the text then reaches it by the borrowing. 38 such groups that day.
+  The engagement (`need_employment_types`) stays the kept copy's own page.
+- The app's "Open the vacancy link" lists every copy (`vacancy_sources` in
+  `schemas/queries.sql`) with its site, location, paid board and whether
+  its link is known closed; a copy's link is not link-checked.
+
+The kept copy is still the one `_filled` chooses. Choosing it by its
+location field was measured and left: a We Work Remotely copy whose field
+says "Anywhere" restricts the place in its own text in 79% of 685 read, and
+a copy's field was wider than the kept one's in 316 groups only.
+
 ### Reachability ahead of score inside a section (2026-08-12 → 2026-09-13)
 
 When eligibility became its own axis, sections were sorted by it first and by

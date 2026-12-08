@@ -61,6 +61,14 @@ def test_reputation_off_offers_no_lookup_and_prints_nothing():
     assert view["reputation_collected"] is True and not view["reputation"]
 
 
+def test_a_card_says_whose_text_it_shows():
+    """Task 0166: a kept copy reading its near-duplicate's text says so."""
+    v = {"id": "c1", "title": "Dev", "company": "Carrot", "url": "https://x/1", "computed": {},
+         "description_from": {"id": "w1", "source": "weworkremotely", "url": "https://w/1"}}
+    assert "📄 the text is from the same posting on weworkremotely" in report.vacancy_view(v)["highlights"]
+    assert not any("📄" in h for h in report.vacancy_view({**v, "description_from": None})["highlights"])
+
+
 def test_a_vacancy_without_a_salary_says_so():
     vacancy = {
         "title": "Senior .NET Developer",

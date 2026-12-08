@@ -564,6 +564,13 @@ function installMockApi(fixture) {
     async openDocumentsDir(identity, id) {
       record('openDocumentsDir', [identity, id]);
     },
+    // data.vacancySources: { id: [{ id, copy, source, site, paid, url, location, linkStatus }] };
+    // none: [] (an old base), and the card lists its own link
+    async vacancySources(identity, id) {
+      record('vacancySources', [identity, id]);
+      if (data.failSources) throw new Error('the base is busy');
+      return copy((data.vacancySources || {})[id] || []);
+    },
     async openExternal(url) {
       record('openExternal', [url]);
     },

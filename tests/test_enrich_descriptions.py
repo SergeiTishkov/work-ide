@@ -490,3 +490,46 @@ def test_a_page_that_answers_404_is_a_dead_link_not_a_failed_request(monkeypatch
     assert "failed" not in vacancies["a"]["description_fetch"]
     assert vacancies["a"]["link_check"]["status"] == "dead"
     assert vacancies["a"]["link_check"]["reason"] == "the page answers HTTP 404"
+
+
+# --- task 0166: "no description" is the group's -------------------------------
+
+def test_a_kept_copy_with_no_reader_is_read_through_a_copy_that_has_one():
+    vacancies = {
+        "kept": _vacancy(60, "hot_lead", source="weworkremotely_free"),   # no reader
+        "copy-b": _vacancy(0, "rejected", source="reed", url="https://reed/1", duplicate_of="kept"),
+        "copy-a": _vacancy(0, "rejected", source="nowhere", url="https://n/1", duplicate_of="kept"),
+        "alone": _vacancy(50, "hot_lead", source="nowhere"),
+    }
+    assert enrich_descriptions.worklist(vacancies) == ["copy-b"]
+    # a copy tried lately is not asked again, and the next readable one is not there
+    vacancies["copy-b"]["description_fetch"] = {"attempted_at": enrich_descriptions._now(), "chars": 0}
+    assert enrich_descriptions.worklist(vacancies) == []
+
+
+def test_the_kept_copy_s_own_page_comes_before_a_copy_s():
+    vacancies = {
+        "kept": _vacancy(60, "hot_lead", source="linkedin"),
+        "copy": _vacancy(0, "rejected", source="reed", url="https://reed/1", duplicate_of="kept"),
+    }
+    assert enrich_descriptions.worklist(vacancies) == ["kept"]
+    vacancies["kept"]["description_fetch"] = {"attempted_at": enrich_descriptions._now(), "chars": 0,
+                                              "failed": "429"}
+    assert enrich_descriptions.worklist(vacancies) == ["copy"]
+
+
+def test_the_engagement_is_read_on_the_kept_copy_s_page_only():
+    vacancies = {
+        "kept": _vacancy(60, "hot_lead", description="has text", source="nowhere"),
+        "copy": _vacancy(0, "rejected", source="reed", url="https://reed/1", duplicate_of="kept"),
+    }
+    assert enrich_descriptions.worklist(vacancies, need_employment_types=True) == []
+
+
+def test_a_wanted_description_is_read_through_a_copy_too():
+    vacancies = {
+        "kept": _vacancy(20, "rejected", source="nowhere", first_seen="2026-12-08",
+                         computed={"classification": "rejected", "description_wanted": True}),
+        "copy": _vacancy(0, "rejected", source="reed", url="https://reed/1", duplicate_of="kept"),
+    }
+    assert enrich_descriptions.wanted_worklist(vacancies) == ["copy"]
