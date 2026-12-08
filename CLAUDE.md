@@ -307,8 +307,9 @@ The project is succeeding if:
   task 0156). A stage with nothing to count (a wait for the base,
   one call to the model) is listed with why in `_STAGES_WITHOUT_A_COUNT`
   (`tests/test_pipeline_smoke.py`, which fails on a stage in neither
-  list), and the app shows it a bar of dashes. The bar is ten characters,
-  a square a tenth done, the percentage on hover (task 0157); it shows how
+  list), and the app shows it an empty, outlined strip. The bar is a strip
+  filled to the percentage, the percentage on hover (task 0167; ten
+  characters in task 0157 moved a tenth at a time); it shows how
   far, not how long: a percent may take 40 minutes and the next 25 three.
   The run also writes each request, page, pair and merge to its event log,
   and `tools/linkedin_watch.py` sums it up (429s, pages, unparsed cards,

@@ -2172,7 +2172,7 @@ test('a collection shows its steps under it while it runs, folded or opened by i
   // how far it is, as a bar (task 0149): on the running step while the steps
   // are shown, on the task while they are folded; none for an ended step
   await expect(page.getByTestId('task-step-bar-1-1')).toHaveAttribute('data-percent', '21');
-  await expect(page.getByTestId('task-step-bar-1-1')).toHaveText('■■--------');   // ten cells, a square a tenth
+  await expect(page.getByTestId('task-step-bar-1-1')).toHaveJSProperty('value', 21);   // a strip filled to it, task 0167
   await expect(page.getByTestId('task-step-bar-1-0')).toHaveCount(0);
   await expect(page.getByTestId('task-bar-1')).toHaveCount(0);
   await page.getByTestId('task-1').getByTestId('task-fold').click();
@@ -2189,7 +2189,7 @@ test('a collection shows its steps under it while it runs, folded or opened by i
   await expect(step(0)).toBeVisible();
 });
 
-test('a running step with no count yet shows a bar of dashes, the task too while folded (tasks 0155, 0157)', async ({ page }) => {
+test('a running step with no count yet shows an empty strip, the task too while folded (tasks 0155, 0157, 0167)', async ({ page }) => {
   await open(page);
   await (await command(page, 'run-collect')).click();
   await page.evaluate(() => window.__setSteps([
@@ -2198,7 +2198,6 @@ test('a running step with no count yet shows a bar of dashes, the task too while
       progress: null, note: null, duration: null },
   ]));
   await expect(page.getByTestId('task-step-bar-1-1')).toHaveAttribute('data-busy', 'true');
-  await expect(page.getByTestId('task-step-bar-1-1')).toHaveText('----------');
   await expect(page.getByTestId('task-step-bar-1-1')).toHaveAttribute('title', `${en['step.wait_base']}: ${en['task.no_count']}`);
   await expect(page.getByTestId('task-step-bar-1-0')).toHaveCount(0);
   await page.getByTestId('task-1').getByTestId('task-fold').click();
@@ -2211,7 +2210,7 @@ test('a running step with no count yet shows a bar of dashes, the task too while
       progress: 'load: 47 393/236 965 (20%)', note: null, duration: null },
   ]));
   await expect(page.getByTestId('task-step-bar-1-1')).toHaveAttribute('data-percent', '20');
-  await expect(page.getByTestId('task-step-bar-1-1')).toHaveText('■■--------');
+  await expect(page.getByTestId('task-step-bar-1-1')).toHaveJSProperty('value', 20);
 });
 
 test('a collection lists the stages still to come: a circle to do, a spinner going, a tick done', async ({ page }) => {
@@ -2255,7 +2254,7 @@ test('the CV/CL batch is one task: its progress, its document on the card, its l
   await expect(task).toHaveAttribute('data-state', 'running');
   await expect(task).toContainText(`${en['task.kind.batch']} · sharp, partsharp · 8/971`);
   await expect(task.getByTestId('task-bar-batch')).toHaveAttribute('data-percent', '0');   // 8 of 971, task 0149
-  await expect(task.getByTestId('task-bar-batch')).toHaveText('----------');
+  await expect(task.getByTestId('task-bar-batch')).toHaveJSProperty('value', 0);
   await expect(task).toContainText('Senior .NET Developer a1');
   await expect(task).toContainText(en['batch.summary'].replace('{made}', '6').replace('{gone}', '0').replace('{failed}', '1'));
   const row = byId(page, 'a1');

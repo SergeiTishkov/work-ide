@@ -3598,18 +3598,22 @@
     return percent == null ? null : { percent, what: stepName(step) };
   }
 
-  // Ten characters, one a tenth: a square done, a dash to go; the percentage
-  // on hover. A step with no count yet: ten dashes (the owner, 2026-12-07,
-  // task 0157; a moving band before it said nothing of how far).
-  const BAR_CELLS = 10;
+  // A strip filled to the percentage, the percentage on hover (the owner,
+  // 2026-12-09, task 0167; ten characters in task 0157 filled a tenth at a
+  // time). A step with no count yet: the empty strip, still (a moving band,
+  // task 0155, said nothing of how far).
   function progressBar(percent, testid, what) {
     if (percent == null) return null;
-    const busy = percent === 'busy';
-    const full = busy ? 0 : Math.min(BAR_CELLS, Math.floor(percent / (100 / BAR_CELLS)));
-    return el('span', {
-      class: 'task-bar', testid, ...(busy ? { 'data-busy': 'true' } : { 'data-percent': String(percent) }),
-      title: [what, busy ? t('task.no_count') : `${percent}%`].filter(Boolean).join(': '),
-    }, '■'.repeat(full) + '-'.repeat(BAR_CELLS - full));
+    if (percent === 'busy') {
+      return el('span', {
+        class: 'task-bar busy', testid, 'data-busy': 'true',
+        title: [what, t('task.no_count')].filter(Boolean).join(': '),
+      });
+    }
+    return el('progress', {
+      class: 'task-bar', testid, max: '100', value: String(percent), 'data-percent': String(percent),
+      title: [what, `${percent}%`].filter(Boolean).join(': '),
+    });
   }
 
   function stepName(step) {

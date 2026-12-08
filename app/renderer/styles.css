@@ -521,11 +521,16 @@ button.cv .spinner { display: inline-block; vertical-align: -1px; margin-right: 
 .task-step.failed .task-icon { color: var(--danger); }
 .step-detail { margin-left: 8px; color: var(--muted); font-size: 11.5px; }
 /* how far a running task or step is (task 0149) */
-/* ten characters, a square a tenth done (task 0157) */
+/* a strip filled to the percentage (task 0167) */
 .task-bar {
-  flex: none; font-family: Consolas, 'Cascadia Mono', monospace; font-size: 11px;
-  letter-spacing: 1px; color: var(--accent); white-space: pre; cursor: default;
+  flex: none; display: inline-block; width: 72px; height: 6px; border: none; border-radius: 3px;
+  overflow: hidden; background: var(--accent-soft); appearance: none; -webkit-appearance: none;
+  cursor: default;
 }
+.task-bar::-webkit-progress-bar { background: var(--accent-soft); border-radius: 3px; }
+.task-bar::-webkit-progress-value { background: var(--accent); border-radius: 3px; }
+/* a running step with no count yet: the empty strip, outlined (task 0157) */
+.task-bar.busy { box-sizing: border-box; background: transparent; border: 1px dashed var(--accent); }
 .step-time { flex: none; color: var(--muted); font-variant-numeric: tabular-nums; font-size: 11.5px; }
 .spinner.small {
   width: 10px; height: 10px; border-width: 2px;
