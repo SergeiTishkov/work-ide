@@ -131,15 +131,31 @@ What the requests show:
   cookie set. The fetcher asks with a new connection and no cookies every
   time; a browser keeps both.
 
-## The second probe, first blocks (2026-12-08, from 03:47 local)
-- poke (1 s after a 200, then every 3 s after a 429 to a 200): 16.8 pages a
-  minute; the request 3 s after a 429 went through 119 times of 127.
-- burst (quiet of 60-300 s, then a request a second): the first or second
-  request met a 429 every time (120 s: 0 and 1, 300 s: 1). Quiet buys
-  nothing.
-- steady10 (a request every 10 s whatever the answer): 0.46 met a 429.
-- The 429s came from all three data centres (prod-lva1 53, prod-ltx1 46,
-  prod-lor1 36 in poke).
+## The second probe (2026-12-08, 03:47-05:55 local, sharp)
+Six experiments, two cycles of 10-minute blocks, 1 127 requests
+(`runs/linkedin_probe_2026-12-08_034658.jsonl`):
+
+| experiment | pages/min | 429 share |
+|---|---|---|
+| poke (1 s after a 200, every 3 s after a 429) | 16.8 | 0.44 |
+| steady5 (a request every 5 s, whatever the answer) | 5.85-6.2 | 0.44-0.47 |
+| steady10 | 3.15-3.18 | 0.45-0.46 |
+| steady20 | 1.76-1.81 | 0.40-0.42 |
+| cross (0.5 s after a 429, one other target) | 2.6 | 0.53 |
+| burst (60-300 s quiet, then a request a second) | 0.3-0.4 | 0.54-0.60 |
+
+- A steady pace of 5, 10 or 20 s meets a 429 equally often: no pace slow
+  enough to go through.
+- Quiet buys nothing: after 60, 120 and 300 s with no request, 0 or 1
+  requests went through before the first 429 (seven bursts).
+- Right after a 429 the limit still holds, a few seconds later it does
+  not: 0.5 s after it, the same page went through 2 times of 15, another
+  page of the query 5 of 10, another query 3 of 5, a vacancy fragment 6 of
+  8; over all requests after a 429: under 3 s 0.42 went through, 3-6 s
+  0.93, 6-12 s 0.92, 12-25 s 1.0 (25), 25-35 s 0.86.
+- poke: 233 of 250 pokes went through at the first, 3 s after the 429.
+- The 429s came from all three data centres (prod-lva1, prod-ltx1,
+  prod-lor1).
 - A model from the first probe's pass rates by the status before and the
   gap (after a 200: 0.76 at 1.5 s; after a 429: 0.75 at 5 s) gives 15.7
   pages a minute for 1.5 s / 5 s, against 16.0 measured; for 1.5 s / 3 s it
