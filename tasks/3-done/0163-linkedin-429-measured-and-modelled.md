@@ -227,5 +227,5 @@ In outline:
 - DONE - The probe's with_views: a search page, then its vacancy pages (/jobs/view/, as the description reader asks them) asked again after a 429; test
 - DONE - The second probe and the third; their numbers above
 - DONE - Search pages through one session, 0.5 s apart; test; docs
-- TO DO - The first walk with the new waits: pages a minute against the probe
-- TO DO - With the owner: the waits and the walk's order, from the numbers
+- DONE - The first walk with the session and 0.5 s (#362, 2026-12-08 07:54-08:06 local): 30.1 search pages a minute, 0.21 of 448 requests 429, against 1.7 on 2026-12-07
+- DONE - The waits and the walk's order: the owner allowed the change ahead (2026-12-08, night: "the final fix too, if you are sure"); remarks become new tasks. Vacancy pages: task 0164; page then its vacancies: task 0161
