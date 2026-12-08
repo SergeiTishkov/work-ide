@@ -58,4 +58,11 @@ In outline:
 
 ## Items
 - DONE - The probe, A against B, numbers here (task 0163)
-- TO DO - With the owner: change the walk or not, from the numbers
+- DONE - With the owner: the walk stays as it is (the owner, 2026-12-08).
+  At today's waits B met more 429s on search pages than A (0.34-0.36
+  against 0.12-0.30) and read 2-5 times fewer search pages a minute with
+  only three vacancies a page; the walk of 2026-12-08 read 32 pages a
+  minute at 0.14 of 429s. Reading and processing already run side by side
+  per pair (each pair merged while the walk reads the next); a merge per
+  page would repeat the merge's fixed cost every page. A description for
+  every new card is a separate question (task 0164 is the nearest).
