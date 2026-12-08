@@ -1708,9 +1708,15 @@ A group is one posting: in 400 sampled groups with two texts, 361 matched at
   (no reader for its board, tried lately) is read through a copy whose page
   can; the text then reaches it by the borrowing. 38 such groups that day.
   The engagement (`need_employment_types`) stays the kept copy's own page.
-- The app's "Open the vacancy link" lists every copy (`vacancy_sources` in
-  `schemas/queries.sql`) with its site, location, paid board and whether
-  its link is known closed; a copy's link is not link-checked.
+- The app's "Open the vacancy link" shows an arrow on a posting with
+  copies, and a click lists every copy with its site, location, paid board
+  and whether its link is known closed; a copy's link is not link-checked.
+  The copies come with the list (`view_listing`, by the index
+  `vacancy_identity_duplicate`), so the click waits for nothing: read on
+  the click, a query with an OR over `duplicate_of` scanned SHARP's 287 000
+  rows and the list took seconds to open (the owner, 2026-12-08); with the
+  list, 600 cards read their copies in 77 ms. A button with no arrow keeps
+  its place, so every card's button is one width.
 
 The kept copy is still the one `_filled` chooses. Choosing it by its
 location field was measured and left: a We Work Remotely copy whose field

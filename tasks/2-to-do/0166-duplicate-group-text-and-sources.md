@@ -44,11 +44,15 @@ link-checked and not read by the AI. Measured on the base 2026-12-08:
 - The description fetch reads a copy's page when the kept copy's cannot be
   read (no reader for its board, tried lately); the borrowing then gives the
   text to the kept copy. The engagement stays the kept copy's own page.
-- "Open the vacancy link" keeps its text; a click lists every copy below it
-  (schemas/queries.sql vacancy_sources): the kept copy first, then each copy
-  by board, with its site (the link's host), location, "paid board", and
-  "closed" or "link not checked" (the link check skips copies). A click on
-  one opens it. The owner, 2026-12-08: two clicks, no separate arrow.
+- "Open the vacancy link" keeps its text; a click lists every copy below it:
+  the kept copy first, then each copy by board, with its site (the link's
+  host), location, "paid board", and "closed" or "link not checked" (the
+  link check skips copies). A click on one opens it. The owner, 2026-12-08:
+  two clicks, no separate arrow; then: the button a little wider, an arrow
+  on it where the posting has copies (a posting with none opens at once),
+  every button one width, and the list at once. The copies come with the
+  list (view_listing, index vacancy_identity_duplicate): read on the click,
+  the query scanned 287 000 rows and took seconds.
 - Not done: choosing the kept copy by its location field or by the group's
   countries (the measures above).
 
@@ -64,4 +68,5 @@ restrictions more often than it hid reachable postings.
 - DONE - the kept copy with no text takes the group's longest text; the model is told the board, the card names it
 - DONE - the description fetch reads a copy's page when the kept copy's cannot be read
 - DONE - "Open the vacancy link" lists every copy of the posting
+- DONE - the button wider, an arrow where the posting has copies, one width for all, the copies read with the list
 - TO DO - the kept copies the model already answered take the group's text and are read again: only after the owner's explicit yes

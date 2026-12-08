@@ -355,6 +355,7 @@
   'action.open': '🔗 Open the vacancy link',
   'action.copy_url': 'Copy URL',
   'action.copied': 'Copied ✓',
+  'sources.copies': 'Copies of this posting: {n}. Click to choose one',
   'sources.this_card': 'this card',
   'sources.paid': 'paid board',
   'sources.closed': 'closed',

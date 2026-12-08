@@ -3012,16 +3012,24 @@
     if (view.url) guarded(() => api.openExternal(view.url));
   }
 
-  // "Open the vacancy link" (the owner, 2026-12-08, task 0166): a click
-  // lists every copy of the posting, the shown one first, each with its
-  // site and location; a click on one opens it in the browser. Two clicks
-  // for one link, the owner's choice over a separate arrow beside it.
+  // "Open the vacancy link" (the owner, 2026-12-08, task 0166). A posting
+  // with near-duplicates shows an arrow on the button, and a click lists
+  // every copy, the shown one first, each with its site and location; a
+  // click on one opens it in the browser (two clicks, the owner's choice
+  // over a separate arrow). A posting with no copy opens at once.
   function linkSources(item) {
     const view = viewOf(item);
+    if (!item.copies || !(item.sources || []).length) {
+      // the arrow's place kept, unseen: every card's button is one width
+      return el('span', { class: 'link-sources' }, el('button', {
+        class: 'open', testid: 'btn-open', type: 'button', disabled: !view.url, onclick: () => openLink(view),
+      }, t('action.open'), el('span', { class: 'dropdown-arrow unseen', 'aria-hidden': 'true' })));
+    }
     const button = el('button', {
       class: 'open', testid: 'btn-open', type: 'button', disabled: !view.url,
       'aria-haspopup': 'menu', 'aria-expanded': 'false',
-    }, t('action.open'));
+      title: t('sources.copies', { n: item.copies + 1 }),
+    }, t('action.open'), el('span', { class: 'dropdown-arrow', testid: 'btn-open-arrow' }));
     const menu = el('ul', {
       class: 'dropdown-menu link-sources-menu', role: 'menu', testid: 'link-sources-menu', hidden: true,
       onclick: (event) => event.stopPropagation(),
@@ -3039,22 +3047,14 @@
         close();
         return;
       }
-      guarded(async () => {
-        let sources = [];
-        try {
-          sources = await api.vacancySources(state.active, item.id);
-        } catch {
-          sources = [];   // the shown link alone, below
-        }
-        if (!sources.length) sources = [{ id: item.id, copy: false, source: view.source, url: view.url }];
-        menu.replaceChildren(...sources.map((source) => sourceRow(source, close)));
-        closeDropdowns(box);
-        menu.hidden = false;
-        box.classList.add('open');
-        button.setAttribute('aria-expanded', 'true');
-        const first = menu.querySelector('button:not(:disabled)');
-        if (first) first.focus();
-      });
+      // the copies came with the list (store.listing): nothing to wait for
+      if (!menu.firstChild) menu.append(...item.sources.map((source) => sourceRow(source, close)));
+      closeDropdowns(box);
+      menu.hidden = false;
+      box.classList.add('open');
+      button.setAttribute('aria-expanded', 'true');
+      const first = menu.querySelector('button:not(:disabled)');
+      if (first) first.focus();
     });
     box.addEventListener('keydown', (event) => {
       if (event.key === 'Escape' && !menu.hidden) {

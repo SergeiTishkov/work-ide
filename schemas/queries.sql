@@ -283,7 +283,23 @@ SELECT vacancy_id, class, score, eligibility_rank, fresh, view, views, feedback_
        rejected_reason, bugged_reason, feedback_at, applied_at, applied_comment, contact_comment,
        contact_at, interview_comments, interview_at, final_comment, final_at,
        awaiting_offer_comment, awaiting_offer_at, declined_comment, declined_at,
-       offered_comment, offered_at, started_comment, started_at
+       offered_comment, offered_at, started_comment, started_at,
+       -- "Open the vacancy link" (task 0166): the posting's near-duplicates
+       -- (kb.mark_duplicates), a JSON list, '[]' for none, by the index
+       -- vacancy_identity_duplicate; and the shown copy's own site and
+       -- location. Read with the list, so the click lists them at once. A
+       -- copy's link is not link-checked (tools/link_check.py skips copies):
+       -- its link_status is null unless a read of its page found it closed.
+       (SELECT json_group_array(json_object(
+                 'id', d.vacancy_id, 'source', json_extract(dv.data, '$.source'),
+                 'url', json_extract(dv.data, '$.url'), 'location', json_extract(dv.data, '$.location_raw'),
+                 'link_status', json_extract(dv.data, '$.link_check.status')))
+        FROM vacancy_identity d JOIN vacancies dv ON dv.id = d.vacancy_id
+        WHERE d.identity_id = :identity AND d.duplicate_of = r.vacancy_id) AS copies,
+       (SELECT json_object('source', json_extract(sv.data, '$.source'),
+                           'location', json_extract(sv.data, '$.location_raw'),
+                           'link_status', json_extract(sv.data, '$.link_check.status'))
+        FROM vacancies sv WHERE sv.id = r.vacancy_id) AS own_source
 FROM ranked r
 WHERE feedback_status <> 'new'
    OR rank_in_class <= COALESCE(json_extract(:shown, '$.' || class), section_limit)
@@ -417,23 +433,6 @@ FROM vacancy_identity vi
 JOIN vacancies v ON v.id = vi.vacancy_id
 WHERE vi.identity_id = :identity AND vi.duplicate_of IS NULL
 GROUP BY source;
-
--- name: vacancy_sources
--- "Open the vacancy link" (task 0166): every copy of one posting the
--- identity holds, the shown one first, then its near-duplicates
--- (kb.mark_duplicates) by board. A copy's link is not link-checked
--- (tools/link_check.py skips copies): link_status is null for it unless a
--- read of its page found it closed.
-SELECT vi.vacancy_id AS id,
-       vi.duplicate_of IS NOT NULL AS copy,
-       json_extract(v.data, '$.source') AS source,
-       json_extract(v.data, '$.url') AS url,
-       json_extract(v.data, '$.location_raw') AS location,
-       json_extract(v.data, '$.link_check.status') AS link_status
-FROM vacancy_identity vi
-JOIN vacancies v ON v.id = vi.vacancy_id
-WHERE vi.identity_id = :identity AND (vi.vacancy_id = :id OR vi.duplicate_of = :id)
-ORDER BY copy, source, vi.vacancy_id;
 
 -- name: pipeline_running
 -- The latest run still marked running, of any identity: the base is shared,

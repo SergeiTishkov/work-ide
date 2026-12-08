@@ -118,6 +118,11 @@ CREATE TABLE IF NOT EXISTS vacancy_identity (
 CREATE INDEX IF NOT EXISTS vacancy_identity_feedback
   ON vacancy_identity(identity_id, feedback_status, feedback_reviewed_at);
 
+-- A posting's near-duplicates (task 0166): the list counts each card's
+-- copies, "Open the vacancy link" lists them.
+CREATE INDEX IF NOT EXISTS vacancy_identity_duplicate
+  ON vacancy_identity(identity_id, duplicate_of);
+
 -- Companies are facts too: a company's reputation does not depend on who asks.
 CREATE TABLE IF NOT EXISTS companies (
   key  TEXT PRIMARY KEY,

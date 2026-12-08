@@ -358,6 +358,7 @@
   'action.open': '🔗 Открыть ссылку на вакансию',
   'action.copy_url': 'Копировать URL',
   'action.copied': 'Скопировано ✓',
+  'sources.copies': 'Копий этой вакансии: {n}. Нажми, чтобы выбрать',
   'sources.this_card': 'эта карточка',
   'sources.paid': 'платная доска',
   'sources.closed': 'закрыта',

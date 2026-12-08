@@ -76,6 +76,27 @@ function wordsOf(text) {
   return words.length ? JSON.stringify(words) : null;
 }
 
+// "Open the vacancy link" (task 0166): { copies: how many near-duplicates,
+// sources: [{ id, copy, source, site, paid, url, location, linkStatus }],
+// the shown copy first, then its copies by board; [] when it has none }.
+// Read with the list, so a click lists them at once (the owner, 2026-12-08).
+function sourcesOf(row, sites, paid) {
+  const copies = jsonArray(row.copies);
+  if (!copies.length) return { copies: 0, sources: [] };
+  const view = row.view ? JSON.parse(row.view) : {};
+  const own = row.own_source ? JSON.parse(row.own_source) : {};
+  const entry = (r, copy) => ({
+    id: r.id, copy, source: r.source || null, site: sites[r.source] || null, paid: paid.has(r.source),
+    url: r.url || null, location: r.location || null, linkStatus: r.link_status || null,
+  });
+  copies.sort((a, b) => String(a.source).localeCompare(String(b.source)) || String(a.id).localeCompare(String(b.id)));
+  return {
+    copies: copies.length,
+    sources: [entry({ ...own, id: row.vacancy_id, url: view.url || own.url }, false),
+      ...copies.map((r) => entry(r, true))],
+  };
+}
+
 // A row's feedback columns -> the record renderer/funnel.js works with.
 function recordOf(row) {
   return {
@@ -241,6 +262,8 @@ class Store {
       expanded: `,${expanded.join(',')},`,
       shown: JSON.stringify(shown),
     });
+    const sites = this.sourceSites(db);
+    const paid = this.paidSources(db);
     return rows.map((row) => ({
       id: row.vacancy_id,
       class: row.class,
@@ -250,6 +273,7 @@ class Store {
       // the same row in every interface language; the renderer picks one
       views: row.views ? JSON.parse(row.views) : null,
       feedback: recordOf(row),
+      ...sourcesOf(row, sites, paid),
     }));
   }
 
@@ -443,21 +467,6 @@ class Store {
     db.prepare(this.queries[on ? 'star' : 'unstar']).run(
       on ? { identity, id: vacancyId, at: this.clock() } : { identity, id: vacancyId });
     return Boolean(on);
-  }
-
-  // [{ id, copy, source, site, paid, url, location, linkStatus }]: every
-  // copy of one posting, the shown one first (task 0166): "Open the vacancy
-  // link" lists them.
-  vacancySources(identity, vacancyId) {
-    const db = this.connection(identity);
-    if (!db) return [];
-    const sites = this.sourceSites(db);
-    const paid = this.paidSources(db);
-    return db.prepare(this.queries.vacancy_sources).all({ identity, id: vacancyId }).map((r) => ({
-      id: r.id, copy: r.copy === 1, source: r.source, site: sites[r.source] || null,
-      paid: paid.has(r.source), url: r.url || null, location: r.location || null,
-      linkStatus: r.link_status || null,
-    }));
   }
 
   // --- the application funnel (renderer/funnel.js decides, this writes) ---

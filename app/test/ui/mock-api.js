@@ -293,6 +293,10 @@ function installMockApi(fixture) {
         if (row.feedback.status !== 'new' || expanded.includes(row.class)) return true;
         seen[row.class] = (seen[row.class] || 0) + 1;
         return seen[row.class] <= (shown[row.class] || data.limit || 1000);
+      // data.sources: { id: [the shown copy, its copies...] } (task 0166); none: no copies
+      }).map((row) => {
+        const sources = (data.sources || {})[row.id] || [];
+        return { ...row, copies: Math.max(sources.length - 1, 0), sources };
       });
     },
     async listedClasses(identity) {
@@ -563,13 +567,6 @@ function installMockApi(fixture) {
     },
     async openDocumentsDir(identity, id) {
       record('openDocumentsDir', [identity, id]);
-    },
-    // data.vacancySources: { id: [{ id, copy, source, site, paid, url, location, linkStatus }] };
-    // none: [] (an old base), and the card lists its own link
-    async vacancySources(identity, id) {
-      record('vacancySources', [identity, id]);
-      if (data.failSources) throw new Error('the base is busy');
-      return copy((data.vacancySources || {})[id] || []);
     },
     async openExternal(url) {
       record('openExternal', [url]);

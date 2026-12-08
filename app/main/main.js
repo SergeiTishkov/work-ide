@@ -167,7 +167,6 @@ function registerIpc(window) {
   });
   handle('set-feedback', (identity, id, status, reason) => data.call('setFeedback', identity, id, status, reason));
   handle('set-star', (identity, id, on) => data.call('setStar', identity, id, Boolean(on)));
-  handle('vacancy-sources', (identity, id) => data.call('vacancySources', identity, id));
   handle('advance', (identity, id, step, comment) => data.call('advance', identity, id, step, comment));
   handle('step-back', (identity, id) => data.call('stepBack', identity, id));
   handle('edit-comment', (identity, id, kind, index, text) =>
