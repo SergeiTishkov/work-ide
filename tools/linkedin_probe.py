@@ -52,8 +52,15 @@ STRATEGIES: Dict[str, tuple] = {
     "fast": ("sequential", 0.5, 3, 0),
     "session3": ("sequential", 1.5, 3, 0),
     "session_fast": ("sequential", 0.5, 3, 0),
+    "with_views": ("sequential", 1.5, 3, POSTINGS_PER_PAGE),
 }
 SESSION_STRATEGIES = ("session3", "session_fast")
+# a search page, then the vacancy pages it lists (/jobs/view/, as the
+# description reader asks them), each asked again after a 429 up to
+# VIEW_TRIES times: what a page-then-its-vacancies walk (task 0161) meets
+VIEW_STRATEGIES = ("with_views",)
+VIEW_URL = "https://www.linkedin.com/jobs/view/{job_id}/"
+VIEW_TRIES = 3
 
 # Targeted experiments (the second probe): each a block of its own.
 EXPERIMENTS = ("cross", "steady5", "steady10", "steady20", "burst", "poke")
@@ -153,6 +160,13 @@ def run_block(req: _Requester, strategy: str, minutes: float, block: int, cycle:
             if clock() >= end:
                 break
             sleep(_seconds(pause))
+            if strategy in VIEW_STRATEGIES:
+                for attempt in range(1, VIEW_TRIES + 1):
+                    got, _ = req.ask(VIEW_URL.format(job_id=posting), kind="view", attempt=attempt, **tag)
+                    if got == 200 or attempt == VIEW_TRIES:
+                        break
+                    sleep(_seconds(wait))
+                continue
             got, _ = req.ask(fetch_linkedin.GUEST_POSTING_URL.format(job_id=posting),
                              kind="posting", **tag)
             if got != 200:
@@ -264,7 +278,8 @@ def summary(lines: List[dict]) -> dict:
     through a minute, and how often the request after a 429 went through,
     by the seconds since it."""
     out: Dict[str, dict] = defaultdict(lambda: {"requests": 0, "search_ok": 0, "search_429": 0,
-                                                "posting_ok": 0, "posting_429": 0, "other": 0})
+                                                "posting_ok": 0, "posting_429": 0, "view_ok": 0,
+                                                "view_429": 0, "other": 0})
     spans: Dict[str, Dict[tuple, List[float]]] = defaultdict(lambda: defaultdict(list))
     recovery: Dict[str, List[int]] = defaultdict(lambda: [0, 0])
     for line in lines:
@@ -294,6 +309,8 @@ def summary(lines: List[dict]) -> dict:
         s["search_429_share"] = round(s["search_429"] / asked, 3) if asked else None
         asked = s["posting_ok"] + s["posting_429"]
         s["posting_429_share"] = round(s["posting_429"] / asked, 3) if asked else None
+        asked = s["view_ok"] + s["view_429"]
+        s["view_429_share"] = round(s["view_429"] / asked, 3) if asked else None
     cross: Dict[str, List[int]] = defaultdict(lambda: [0, 0])
     for line in lines:
         if line.get("cross"):

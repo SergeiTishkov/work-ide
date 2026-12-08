@@ -186,6 +186,7 @@ In outline:
 - DONE - The first probe run (strategies); its numbers above
 - DONE - The third probe's strategies: a 3 s wait, a 0.5 s pace, a session (connection and cookies kept) against a new connection, the data centre of every answer; test
 - DONE - The pacer gone, short waits after a 429 (fetch_linkedin, availability); tests; docs/sources/linkedin.md "How the 429 behaves"
+- DONE - The probe's with_views: a search page, then its vacancy pages (/jobs/view/, as the description reader asks them) asked again after a 429; test
 - TO DO - The second probe (experiments) and the third; their numbers here
 - TO DO - The first walk with the new waits: pages a minute against the probe
 - TO DO - With the owner: the waits and the walk's order, from the numbers

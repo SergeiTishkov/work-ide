@@ -130,3 +130,27 @@ def test_a_session_block_keeps_one_session_and_every_answer_names_its_fabric(tmp
     assert [x["fabric"] for x in lines] == ["prod-lva1", "prod-ltx1", "prod-lva1"]
     assert linkedin_probe.summary(lines)["by_fabric"] == {"prod-ltx1": {"asked": 1, "429": 1},
                                                           "prod-lva1": {"asked": 2, "429": 0}}
+
+
+def test_with_views_asks_the_vacancy_pages_again_after_a_429(tmp_path, monkeypatch):
+    monkeypatch.setattr(common, "USER_AGENT", "test")
+    answers = itertools.chain([(200, _page(range(10000000, 10000010))), (429, ""), (200, "")],
+                              itertools.repeat((200, "")))
+    asked, clock = [], [0.0]
+
+    def get(url):
+        asked.append(url)
+        return next(answers)
+
+    def sleep(seconds):
+        clock[0] += seconds
+
+    out = tmp_path / "probe.jsonl"
+    linkedin_probe.run_block(linkedin_probe._Requester(out, get), "with_views", 5, 1, 1,
+                             sleep=sleep, clock=lambda: clock[0])
+    lines = [json.loads(x) for x in out.read_text(encoding="utf-8").splitlines()]
+    assert [(x["kind"], x.get("attempt")) for x in lines[1:5]] == [("view", 1), ("view", 2), ("view", 1),
+                                                                     ("view", 1)]
+    assert asked[1] == asked[2] == "https://www.linkedin.com/jobs/view/10000000/"
+    s = linkedin_probe.summary(lines)["strategies"]["with_views"]
+    assert s["view_429"] == 1 and s["view_ok"] >= 3
