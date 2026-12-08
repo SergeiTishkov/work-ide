@@ -404,6 +404,10 @@ def vacancy_view(v: dict) -> dict:
     link_status = v.get("link_check", {}).get("status")
     if link_status == "unknown":
         highlights.append("🔗 " + t("the link could not be verified conclusively"))
+    # The kept copy had no text; its group's copy gave one (task 0166).
+    text_from = (v.get("description_from") or {}).get("source")
+    if text_from:
+        highlights.append("📄 " + t("the text is from the same posting on") + f" {text_from}")
 
     salary_line = _fmt_salary_info(v, bd.get("compensation_signal", {}))
     # The rate the graded pay component actually compared, when it ran. Shown

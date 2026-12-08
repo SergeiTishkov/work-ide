@@ -52,6 +52,14 @@ link-checked and not read by the AI. Measured on the base 2026-12-08:
 - Not done: choosing the kept copy by its location field or by the group's
   countries (the measures above).
 
+Measured after the change, 2026-12-08, SHARP, in memory (nothing saved):
+89 kept copies take a copy's text (4 left out: the model answered them). With
+the text, 83 rejected stay rejected and 4 of remote_unconfirmed become
+rejected, now on the text's words (remote in one country 24, US or Canadian
+payroll benefits 19, in-person 17, in-office 10, hybrid 9); 2 go to the AI
+read for the first time (Sticker Mule, Mozilla). The missing text hid
+restrictions more often than it hid reachable postings.
+
 ## Items
 - DONE - the kept copy with no text takes the group's longest text; the model is told the board, the card names it
 - DONE - the description fetch reads a copy's page when the kept copy's cannot be read
