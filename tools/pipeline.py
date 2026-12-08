@@ -1480,7 +1480,11 @@ def run_ai(reread: bool = False, since: Optional[str] = None) -> dict:
     (YYYY-MM-DD) keeps that to the vacancies first seen from that day."""
     vacancies, companies, state = _load()
     criteria, profile = score.load_criteria(), score.load_profile()
-    if ai_check_stage(vacancies, state, reread=reread, since=since):
+    # Rescored also when nothing was read: a vacancy can wait with its answer
+    # already given, its class written by a run that loaded the base before
+    # the answer (a LinkedIn pair's merge beside an AI run, task 0165); the
+    # check attaches the answer, the rescore takes it.
+    if ai_check_stage(vacancies, state, reread=reread, since=since) or unscreened_count(vacancies):
         top = screened_subset(vacancies)
         with progress.stage(f"rescore the top, with the AI check ({progress.number(len(top))} vacancies)"):
             rescore_all(top, criteria, profile, companies)

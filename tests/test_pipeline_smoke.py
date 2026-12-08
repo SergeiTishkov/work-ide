@@ -895,6 +895,31 @@ def test_a_run_that_leaves_vacancies_unread_queues_the_ai_check_and_the_ai_run_r
     assert kb.load_vacancies()[vid]["computed"]["classification"] == script_class
 
 
+def test_the_ai_run_takes_an_answer_given_before_it_and_ends_with_none_waiting(
+        isolated_data_dir, monkeypatch):
+    """Task 0165: a vacancy waits with its answer already given (its class
+    written by a merge that loaded the base before the answer). The AI run
+    reads nothing; the answer is attached, and the run rescored, so it does
+    not end failed with the vacancy still waiting."""
+    import ai_screen
+
+    _disable_real_link_check(monkeypatch)
+    monkeypatch.setattr(pipeline, "FETCHERS", {"arbeitnow": fake_ok_source(_one_good_record())})
+    pipeline.run_pipeline()
+    (vid, record), = kb.load_vacancies().items()
+    assert record["computed"]["classification"] == ai_screen.UNSCREENED
+
+    def attached_only(vacancies, state, limit=None, reread=False, since=None):
+        v = vacancies[vid]
+        v["_ai_screen"] = {"verdict": "keep", "reason": "remote worldwide", "text_hash": ai_screen.text_hash(v)}
+        return False   # nothing read: the answer was there
+
+    monkeypatch.setattr(pipeline, "ai_check_stage", attached_only)
+    result = pipeline.run_ai()
+    assert result["waiting_for_ai"] == 0
+    assert kb.load_vacancies()[vid]["computed"]["classification"] == record["computed"]["script_class"]
+
+
 # --- one source, and the repairs (task 0148) -------------------------------------
 
 def test_one_source_is_fetched_and_processed_like_the_top_run(isolated_data_dir, monkeypatch):
