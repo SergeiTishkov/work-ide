@@ -23,6 +23,21 @@ Known now:
   instead, 1.5 s apart (task 0127, docs/sources/linkedin.md);
 - the 429 is per address, shared by search and vacancy requests.
 
+Measured in task 0163's probes (2026-12-08, night):
+- B with fragments (`with_postings`: 1.5 s, 30 s after a 429, three
+  fragments a page): search 0.08-0.14 of 429s, fragments 0.16; 2.0-2.5
+  search pages a minute against 4.7-5.5 for A with the same waits.
+- B with vacancy pages (`with_views`: 1.5 s, 3 s after a 429, three
+  `/jobs/view/` pages a page, each asked up to three times): search
+  0.34-0.36, vacancy pages 0.34; 3.7 search pages a minute against 17-20
+  for A with the same waits.
+- A after task 0163's change (one session, 0.5 s, 3 s after a 429): 41
+  search pages a minute in the probe, 30 in the walk of 2026-12-08.
+So mixing in vacancy requests did not make search pages go through more
+often at the new waits; the time they take comes off the search pages.
+Whether processing per page is worth it on its own is a separate
+question.
+
 ## Implementation
 In outline:
 - A probe outside the walk, run while no LinkedIn run holds the lock, on
@@ -42,5 +57,5 @@ In outline:
 - The numbers in docs/sources/linkedin.md.
 
 ## Items
-- TO DO - The probe, A against B, numbers here
+- DONE - The probe, A against B, numbers here (task 0163)
 - TO DO - With the owner: change the walk or not, from the numbers
