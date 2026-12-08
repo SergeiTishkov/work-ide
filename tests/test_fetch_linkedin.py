@@ -419,14 +419,17 @@ def _sleeps(monkeypatch, fake):
     return slept
 
 
-def test_a_429_is_waited_out_longer_each_time_before_the_page_is_given_up(monkeypatch):
+def test_a_429_is_waited_out_briefly_then_longer_in_a_row_before_the_page_is_given_up(monkeypatch):
     fake, _ = _pages(5)
     limited, attempts = _limited(len(fetch_linkedin.RATE_LIMIT_BACKOFF), fake)
     slept = _sleeps(monkeypatch, limited)
     records, note = fetch_linkedin.fetch(keywords=["C#"], locations=["UK"], enrich_limit=0)
     assert len(records) == 5 and "errors" not in note
-    assert attempts[:4] == [0, 0, 0, 0]
-    assert slept[:3] == list(fetch_linkedin.RATE_LIMIT_BACKOFF) == [30, 60, 120]
+    assert attempts[:len(fetch_linkedin.RATE_LIMIT_BACKOFF) + 1] == [0] * (len(fetch_linkedin.RATE_LIMIT_BACKOFF) + 1)
+    backoff = list(fetch_linkedin.RATE_LIMIT_BACKOFF)
+    assert slept[:len(backoff)] == backoff
+    assert backoff[0] <= 5, "task 0163: 3 s after a 429 went through in 0.94 of cases"
+    assert backoff == sorted(backoff) and backoff[-1] >= 60, "a run of 429s waits longer each time"
 
     fake, _ = _pages(5)
     limited, _ = _limited(len(fetch_linkedin.RATE_LIMIT_BACKOFF) + 1, fake)
@@ -448,9 +451,9 @@ def test_each_wait_is_said_on_the_walks_count_before_it_starts(monkeypatch):
     fetch_linkedin.walk_pairs([("C#", "UK", 1)], lambda *_: None, split_at_ceiling=False)
     waits = [(line, before) for line, before in said if "429" in line]
     assert [before for _, before in waits] == [0, 1], "said before each wait, not after"
-    assert waits[0][0] == ("   linkedin pages (estimated): 0/16 (0%) - 429 on C# / UK, page 1: waiting 30 s, "
-                           "then try 2 of 4; 1 in this walk")
-    assert "waiting 60 s, then try 3 of 4; 2 in this walk" in waits[1][0]
+    assert waits[0][0] == ("   linkedin pages (estimated): 0/16 (0%) - 429 on C# / UK, page 1: waiting 3 s, "
+                           "then try 2 of 9; 1 in this walk")
+    assert "waiting 3 s, then try 3 of 9; 2 in this walk" in waits[1][0]
 
 
 def test_the_walk_counts_pages_against_the_estimate_from_its_start(monkeypatch):
@@ -494,7 +497,7 @@ def test_the_walk_writes_each_request_page_and_pair_to_its_event_log(monkeypatch
     assert kinds[0] == "walk_start" and kinds[1] == "pair_start" and kinds[-1] == "walk_end"
     assert kinds[-2] == "pair_end"
     requests = [e for e in lines if e["kind"] == "request"]
-    assert [(e["status"], e["attempt"], e.get("wait")) for e in requests[:2]] == [(429, 1, 30), (200, 2, None)]
+    assert [(e["status"], e["attempt"], e.get("wait")) for e in requests[:2]] == [(429, 1, 3), (200, 2, None)]
     assert all(e["query"] == "C#" and e["location"] == "UK" and "ms" in e and e["t"] for e in requests)
     pages = [e for e in lines if e["kind"] == "page"]
     assert [(e["page"], e["cards"], e["parsed"], e["new"]) for e in pages[:2]] == [(1, 10, 10, 10), (2, 10, 10, 5)]
@@ -630,31 +633,15 @@ def test_the_estimate_is_what_each_pair_read_before_in_proportion_to_its_days(tm
     assert fetch_linkedin.estimate_pages([("C#", "FR", 7)], {}) == [fetch_linkedin.PAGES_PER_PAIR_GUESS]
 
 
-def test_the_pause_between_pages_doubles_after_a_429_and_comes_back_down():
-    pacer = fetch_linkedin._Pacer()
-    assert pacer.pause == fetch_linkedin.PAUSE_SECONDS
-    pacer.limited()
-    assert pacer.pause == 2 * fetch_linkedin.PAUSE_SECONDS
-    for _ in range(10):
-        pacer.limited()
-    assert pacer.pause == fetch_linkedin.MAX_PAUSE_SECONDS
-    pacer.passed()
-    assert pacer.pause == fetch_linkedin.MAX_PAUSE_SECONDS * fetch_linkedin.PAUSE_RECOVERY
-    for _ in range(100):
-        pacer.passed()
-    assert pacer.pause == fetch_linkedin.PAUSE_SECONDS
-
-
-def test_the_pages_after_a_429_wait_longer(monkeypatch):
+def test_the_pages_after_a_429_keep_the_base_pause(monkeypatch):
+    """Task 0163: a longer pause after a page that went through brought more
+    429s (7-10 s: 0.58 against 0.24 at 1.5 s); it no longer doubles."""
     fake, _ = _pages(30)
     limited, _ = _limited(1, fake)
     slept = _sleeps(monkeypatch, limited)
     fetch_linkedin.fetch(keywords=["C#"], locations=["UK"], enrich_limit=0)
-    base = fetch_linkedin.PAUSE_SECONDS
-    assert slept[0] == 30, "the 429 is waited out first"
-    pauses = slept[1:]
-    assert pauses[0] > base, "the page after a 429 waits longer than the base pause"
-    assert pauses == sorted(pauses, reverse=True), "and the pause comes back down"
+    assert slept[0] == fetch_linkedin.RATE_LIMIT_BACKOFF[0], "the 429 is waited out first"
+    assert set(slept[1:]) == {fetch_linkedin.PAUSE_SECONDS}
 
 
 def test_what_each_query_brought_is_written_after_every_pair(monkeypatch, tmp_path):

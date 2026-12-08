@@ -131,6 +131,26 @@ What the requests show:
   cookie set. The fetcher asks with a new connection and no cookies every
   time; a browser keeps both.
 
+## The second probe, first blocks (2026-12-08, from 03:47 local)
+- poke (1 s after a 200, then every 3 s after a 429 to a 200): 16.8 pages a
+  minute; the request 3 s after a 429 went through 119 times of 127.
+- burst (quiet of 60-300 s, then a request a second): the first or second
+  request met a 429 every time (120 s: 0 and 1, 300 s: 1). Quiet buys
+  nothing.
+- steady10 (a request every 10 s whatever the answer): 0.46 met a 429.
+- The 429s came from all three data centres (prod-lva1 53, prod-ltx1 46,
+  prod-lor1 36 in poke).
+- A model from the first probe's pass rates by the status before and the
+  gap (after a 200: 0.76 at 1.5 s; after a 429: 0.75 at 5 s) gives 15.7
+  pages a minute for 1.5 s / 5 s, against 16.0 measured; for 1.5 s / 3 s it
+  gives about 20.
+
+## The change (2026-12-08)
+The pause between pages stays 1.5 s (the doubling pacer is gone); a 429 is
+waited out 3, 3, 5, 10, 20, 30, 60, then 120 s. The same for availability
+checks, which used the pacer and the waits. Expected: about 16-20 pages a
+minute against 1.7 of the walk of 2026-12-07.
+
 ## Implementation
 In outline:
 1. From the data at hand, no new requests: the 429 share by keyword,
@@ -165,5 +185,7 @@ In outline:
 - DONE - The probe's targeted experiments (what the limit keys on, a steady pace, a burst after quiet, pokes after a 429) and the 429's headers; tests
 - DONE - The first probe run (strategies); its numbers above
 - DONE - The third probe's strategies: a 3 s wait, a 0.5 s pace, a session (connection and cookies kept) against a new connection, the data centre of every answer; test
+- DONE - The pacer gone, short waits after a 429 (fetch_linkedin, availability); tests; docs/sources/linkedin.md "How the 429 behaves"
 - TO DO - The second probe (experiments) and the third; their numbers here
+- TO DO - The first walk with the new waits: pages a minute against the probe
 - TO DO - With the owner: the waits and the walk's order, from the numbers

@@ -71,13 +71,14 @@ segments and the hiring country read that tag.
 list that goes on after it (10 holes in 100 pages of one deep walk). One empty
 page is stepped over; two in a row end the list.
 
-**429 and dropped connections.** Waited out step by step: 30, 60, then 120
-seconds (`RATE_LIMIT_BACKOFF`), a new try after each; the page is put off,
+**429 and dropped connections.** Waited out briefly, longer only when they
+come in a row: 3, 3, 5, 10, 20, 30, 60, then 120 seconds
+(`RATE_LIMIT_BACKOFF`, task 0163), a new try after each; the page is put off,
 with the rest of its query, when the last try fails too (below, "A query
 given up"). Counted in the
 progress line, and each wait is said before it starts, on the walk's count
 ("linkedin pages (estimated): 41/3 020 (1%) - 429 on C# developer /
-Germany, page 2: waiting 60 s, then try 3 of 4; 41 in this walk"; task
+Germany, page 2: waiting 3 s, then try 3 of 9; 41 in this walk"; task
 0154). Before, the
 log said nothing between two pairs: on 2026-12-07 a pair read under 429s
 for an hour with no line, and the run was taken for hung and stopped.
@@ -89,10 +90,8 @@ its days, or the median of the others; a page past a pair's estimate does
 not count on, and the pair's end spends what is left of it
 ("linkedin pages (estimated): 412/3 020 (13%) - pair 37/189: C# developer /
 Germany, page 3; ..."). The walk of 2026-12-07 read 3 021 pages over 126
-pairs in 7 days, a median of 16 a pair (`PAGES_PER_PAIR_GUESS`). The pause between pages starts at 1.5 seconds
-(`PAUSE_SECONDS`), doubles after each 429 up to 12 (`MAX_PAUSE_SECONDS`), and
-comes back down by a tenth a page that went through (`_Pacer`); the progress
-line shows it while it is above 1.5. The description reader
+pairs in 7 days, a median of 16 a pair (`PAGES_PER_PAIR_GUESS`). The pause between pages is 1.5 seconds
+(`PAUSE_SECONDS`), after a 429 too (below, "How the 429 behaves"). The description reader
 (`tools/enrich_descriptions.py`) keeps 1.5 seconds between vacancy pages.
 
 **What each query brought.** A fetch from the pipeline or from
@@ -200,6 +199,27 @@ pair to go into work as soon as it is read. Since then:
 - the walk's checkpoint (`runs/linkedin_walk.json`, 2026-12-04) is gone: a
   run cut short leaves its pairs merged and covered, and the next run reads
   the others first.
+
+**How the 429 behaves** (task 0163, measured 2026-12-08 at night,
+`tools/linkedin_probe.py`, `runs/linkedin_probe_*.jsonl`). The 429 comes
+from LinkedIn behind Cloudflare (`Server: cloudflare`, any of the data
+centres prod-lva1, prod-ltx1, prod-lor1), the same 24 633-byte page each
+time. It is not a budget that quiet refills:
+- after two to five minutes with no request at all, the first or second
+  request met a 429;
+- a longer pause after a page that went through brought more 429s: 7-10 s
+  later 0.58 of requests, 1.5 s later 0.24; a request every 10 s 0.46;
+- a request 3 s after a 429 went through in 0.94 of cases (127 in a row of
+  pokes), one 30 s after in 0.72;
+- random order of queries and pages, and random pauses, brought more 429s
+  (0.28-0.45), not fewer;
+- keyword, country and page depth move it little (0.25-0.33).
+Pages that went through, per minute: 1.5 s and 30 s waits (the old waits
+without the pacer) 5.5; 1.5 s and 5 s 16; 1 s and 3 s 16.8. The walk of
+2026-12-07 with the doubling pacer read 1.7 a minute (846 requests, 0.41 of
+them 429: the pause rose to 7-14 s, where 0.55-0.66 met a 429). Until task
+0163 the pause doubled after each 429 up to 12 s and the waits were 30, 60
+and 120 s.
 
 **2026-10-20: a run of its own, and a pacer.** The 7-day run of 2026-10-20 met
 a 429 on about one page in five (340 in its first 111 pairs; on 2026-10-17 one

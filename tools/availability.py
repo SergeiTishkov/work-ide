@@ -26,9 +26,9 @@ same facts. Measured 2026-11-20:
   * an open posting: 200, a description, no closed marker;
   * a closed one: 200 with "No longer accepting applications";
   * a number that names no posting: 404.
-One request at a time, paced by fetch_linkedin._Pacer: the pause doubles after
-a 429 and comes back down after pages that go through. A 429 is waited out
-(fetch_linkedin.RATE_LIMIT_BACKOFF, one wait longer than the last) and the
+One request at a time, fetch_linkedin.PAUSE_SECONDS apart (a longer pause
+brings more 429s, not fewer: task 0163). A 429 is waited out
+(fetch_linkedin.RATE_LIMIT_BACKOFF, short at first, longer in a row) and the
 same posting asked again; LIMITED_IN_A_ROW 429s in a row end the LinkedIn
 part of this run. A posting with no answer but 429 gets no verdict and stays
 first in line for the next run.
@@ -170,7 +170,6 @@ def check(vacancies: Iterable[dict], *, minutes: float = DEFAULT_MINUTES,
         session = requests.Session()
         session.headers.update({"User-Agent": common.USER_AGENT, "Accept": link_check.ACCEPT})
     deadline = clock() + minutes * 60
-    pacer = fetch_linkedin._Pacer()
     limited_in_a_row = 0
     boards = link_check.Boards(session)
     import progress
@@ -190,17 +189,15 @@ def check(vacancies: Iterable[dict], *, minutes: float = DEFAULT_MINUTES,
             result = None
             while True:
                 if linkedin_asked:
-                    sleep(pacer.pause)
+                    sleep(fetch_linkedin.PAUSE_SECONDS)
                 if clock() > deadline:
                     stats["linkedin_stopped"] = "the budget ended"
                     break
                 linkedin_asked = True
                 result = linkedin_verdict(job_id, session)
                 if result.get("http_code") != 429:
-                    pacer.passed()
                     limited_in_a_row = 0
                     break
-                pacer.limited()
                 limited_in_a_row += 1
                 stats["rate_limited"] += 1
                 if limited_in_a_row >= LIMITED_IN_A_ROW:

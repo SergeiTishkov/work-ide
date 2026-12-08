@@ -111,18 +111,18 @@ ENRICH_LIMIT = 120
 # ceiling (ten pages) or sooner. Higher than the ceiling on purpose — should
 # LinkedIn ever serve an anonymous request deeper, the walk follows.
 MAX_PAGES = 100
-# The pacing (2026-10-20). Until then: 1.5 s between pages, and after a 429
-# one wait of 30 s and one more try, the page lost when that failed too. The
-# 7-day run of 2026-10-20 met a 429 on about one page in five (340 in the
-# first 111 pairs; 2026-10-17: one in sixteen) and spent close to three hours
-# in those waits. Now the pause between pages is the pacer's (_Pacer): it
-# doubles after each 429, up to MAX_PAUSE_SECONDS, and comes back down by
-# PAUSE_RECOVERY a page that went through; and a 429 is waited out
-# step by step, RATE_LIMIT_BACKOFF, before the page is given up.
-PAUSE_SECONDS = 1.5     # between pages, at the least; faster runs into 429s
-MAX_PAUSE_SECONDS = 12
-PAUSE_RECOVERY = 0.9    # the pause times this, a page that went through
-RATE_LIMIT_BACKOFF = (30, 60, 120)   # the waits after a 429 or a dropped connection
+# The pacing (task 0163, measured 2026-12-08). From 2026-10-20 the pause
+# between pages doubled after each 429 up to 12 s, and a 429 was waited out
+# 30, 60, then 120 s. The probe (tools/linkedin_probe.py) found the 429 is not
+# a budget that quiet refills: a request after two to five minutes of quiet
+# met a 429 as often as any; a longer pause after a page that went through
+# brought more 429s, not fewer (7-10 s: 0.58, 1.5 s: 0.24); and a request 3 s
+# after a 429 went through in 0.94 of cases, as often as one after 30 s. A
+# walk with the old waits read about 1.7 pages a minute (2026-12-07, 846
+# requests); 1.5 s and 5 s read 16. So the pause stays PAUSE_SECONDS, and a
+# 429 is waited out briefly, longer only when 429s come in a row.
+PAUSE_SECONDS = 1.5     # between pages
+RATE_LIMIT_BACKOFF = (3, 3, 5, 10, 20, 30, 60, 120)   # the waits after a 429 or a dropped connection
 
 _CARD_RE = re.compile(r"<li>(.*?)</li>", re.S)
 _TITLE_RE = re.compile(r'base-search-card__title[^>]*>(.*?)</h3>', re.S)
@@ -389,27 +389,8 @@ def page_facts(body: str) -> dict:
     return facts
 
 
-class _Pacer:
-    """The pause between two search pages: PAUSE_SECONDS while LinkedIn
-    answers, doubled by each 429 up to MAX_PAUSE_SECONDS, and back down by
-    PAUSE_RECOVERY a page that went through."""
-
-    def __init__(self) -> None:
-        self.pause = PAUSE_SECONDS
-
-    def limited(self) -> None:
-        self.pause = min(MAX_PAUSE_SECONDS, self.pause * 2)
-
-    def passed(self) -> None:
-        self.pause = max(PAUSE_SECONDS, self.pause * PAUSE_RECOVERY)
-
-    def wait(self) -> None:
-        time.sleep(self.pause)
-
-
 def _fetch_search_page(keyword: str, location: str, start: int, timeout: int,
                          posted_within_days: Optional[int], counts: Optional[dict] = None,
-                         pacer: Optional[_Pacer] = None,
                          say: Optional[Callable[[str], None]] = None,
                          event: Optional[Callable[..., None]] = None) -> str:
     """One search page; on a 429 or a dropped connection it waits
@@ -438,8 +419,6 @@ def _fetch_search_page(keyword: str, location: str, start: int, timeout: int,
                 raise
             event(status=429, ms=took(), attempt=attempt, wait=wait)
             reason = "rate_limited"
-            if pacer is not None:
-                pacer.limited()
         except (requests.ConnectionError, requests.Timeout) as exc:
             status = "timeout" if isinstance(exc, requests.Timeout) else "dropped"
             if wait is None:
@@ -516,7 +495,6 @@ class _Walk:
         self.found = 0
         self.errors: List[str] = []
         self.counts = {"rate_limited": 0, "dropped": 0}
-        self.pacer = _Pacer()
         # The walk's count (progress.Progress), set by the caller: the waits
         # are said on it (task 0154). walk_pairs counts pages against an
         # estimate (task 0155): `pair_budget` is the current pair's estimated
@@ -583,15 +561,14 @@ class _Walk:
             try:
                 page_html = _fetch_search_page(
                     keyword, location, start, self.timeout, self.posted_within_days, self.counts,
-                    self.pacer, self.say, event=lambda **fields: self.event("request", **where, **fields))
+                    self.say, event=lambda **fields: self.event("request", **where, **fields))
             except Exception as exc:  # noqa: BLE001
                 self.errors.append(f"{keyword}/{location}: {type(exc).__name__}")
                 self.event("query_failed", **where, error=f"{type(exc).__name__}: {exc}"[:300])
                 self.resume[(keyword, location)] = {"start": start, "seen": seen_here, "holes": holes,
                                                     "asked": asked_pages}
                 return False
-            self.pacer.passed()
-            self.pacer.wait()
+            time.sleep(PAUSE_SECONDS)
 
             cards = _CARD_RE.findall(page_html)
             if not cards:
@@ -684,7 +661,6 @@ class _Walk:
         return (f"{self.pages_read} pages, {self.found} vacancies, "
                 f"{self.capped} at the ceiling, {self.split_queries} narrower queries"
                 + (f", {self.counts['rate_limited']} x 429" if self.counts["rate_limited"] else "")
-                + (f", pause {self.pacer.pause:.1f} s" if self.pacer.pause > PAUSE_SECONDS else "")
                 + (f", {len(self.errors)} errors" if self.errors else ""))
 
 
